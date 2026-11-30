@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from sensors.multi_target_radar import MultiTargetRadar
+from sensors.multi_target_radar import MultiTargetRadar, _minimum_cost_assignment
 
 
 def _target(identifier, position, *, threat_level="MEDIUM"):
@@ -134,3 +134,36 @@ def test_gospa_id_switch_and_reacquisition_metrics():
     ]
     assert id_switches(associations) == 1
     assert reacquisition_latencies(associations) == [1]
+
+
+def test_hungarian_assignment_beats_greedy():
+    cost = [[66, 74, 80], [4, 10, 26], [51, 42, 24]]
+    assignment = _minimum_cost_assignment(cost)
+    total = sum(cost[row][column] for row, column in assignment)
+    assert total == 100
+    assert len({row for row, _ in assignment}) == 3
+    assert len({column for _, column in assignment}) == 3
+
+
+def test_assignment_handles_rectangular_and_empty_matrices():
+    wide = _minimum_cost_assignment([[1, 2, 3], [4, 5, 6]])
+    assert len(wide) == 2
+    tall = _minimum_cost_assignment([[1, 2], [3, 4], [5, 6]])
+    assert len(tall) == 2
+    assert _minimum_cost_assignment([]) == []
+    assert _minimum_cost_assignment([[]]) == []
+
+
+def test_uncertain_track_cannot_steal_a_measurement():
+    radar = MultiTargetRadar(noise_std=0.1)
+    low = radar._new_tracker(np.zeros(3))
+    low.P = np.eye(9) * 0.01
+    high = radar._new_tracker(np.zeros(3))
+    high.P = np.eye(9) * 100.0
+    radar._tracks = {
+        "high": {"tracker": high},
+        "low": {"tracker": low},
+    }
+    assignments, used = radar._associate([{"position": np.zeros(3)}])
+    assert assignments == {0: "low"}
+    assert used == {"low"}

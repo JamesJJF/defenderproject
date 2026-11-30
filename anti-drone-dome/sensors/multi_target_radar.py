@@ -19,6 +19,67 @@ _MAX_TARGETS = 64
 _MAX_COAST_MISSES = 30
 
 
+def _minimum_cost_assignment(cost: list[list[float]]) -> list[tuple[int, int]]:
+    """Hungarian/Jonker-Volgenant assignment with rectangular support.
+
+    Costs must be finite. Empty matrices and either orientation are accepted.
+    The implementation is deterministic and does not require SciPy at runtime.
+    """
+    if not cost or not cost[0]:
+        return []
+    rows = len(cost)
+    cols = len(cost[0])
+    transposed = rows > cols
+    if transposed:
+        cost = [list(column) for column in zip(*cost)]
+        rows, cols = cols, rows
+
+    u = [0.0] * (rows + 1)
+    v = [0.0] * (cols + 1)
+    p = [0] * (cols + 1)
+    way = [0] * (cols + 1)
+    for i in range(1, rows + 1):
+        p[0] = i
+        j0 = 0
+        minv = [float("inf")] * (cols + 1)
+        used = [False] * (cols + 1)
+        while True:
+            used[j0] = True
+            i0 = p[j0]
+            delta = float("inf")
+            j1 = 0
+            for j in range(1, cols + 1):
+                if used[j]:
+                    continue
+                cur = cost[i0 - 1][j - 1] - u[i0] - v[j]
+                if cur < minv[j]:
+                    minv[j] = cur
+                    way[j] = j0
+                if minv[j] < delta:
+                    delta = minv[j]
+                    j1 = j
+            for j in range(cols + 1):
+                if used[j]:
+                    u[p[j]] += delta
+                    v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while True:
+            j1 = way[j0]
+            p[j0] = p[j1]
+            j0 = j1
+            if j0 == 0:
+                break
+
+    assignment = [(p[j] - 1, j - 1) for j in range(1, cols + 1) if p[j] > 0]
+    if transposed:
+        return sorted((col, row) for row, col in assignment)
+    return sorted(assignment)
+
+
 class MultiTargetRadar:
     """Bounded, deterministic multi-target radar with optional frame latency."""
 
@@ -126,23 +187,35 @@ class MultiTargetRadar:
         }
 
     def _associate(self, measurements: list[dict]) -> tuple[dict[int, str], set[str]]:
-        """Deterministic gated one-to-one assignment with stable internal IDs."""
-        candidates: list[tuple[float, int, str]] = []
-        for index, measurement in enumerate(measurements):
-            for track_id, state in self._tracks.items():
-                tracker = state["tracker"]
+        """Globally optimal gated assignment with covariance-aware cost.
+
+        Log innovation variance penalizes uncertain tracks, preventing a wide
+        gate from stealing a measurement from a more confident track.
+        """
+        track_ids = sorted(self._tracks)
+        ungated = 1e12
+        cost: list[list[float]] = []
+        for measurement in measurements:
+            row = []
+            for track_id in track_ids:
+                tracker = self._tracks[track_id]["tracker"]
                 distance = float(np.linalg.norm(tracker.pos - measurement["position"]))
                 gate = max(1.0, 4.0 * float(np.sqrt(tracker.position_variance_m2)))
                 if np.isfinite(distance) and distance <= gate:
-                    candidates.append((distance, index, track_id))
-        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+                    innovation_variance = max(
+                        tracker.position_variance_m2 + self._noise_std**2,
+                        1e-12,
+                    )
+                    row.append(distance + float(np.log(innovation_variance)))
+                else:
+                    row.append(ungated)
+            cost.append(row)
+
         assignments: dict[int, str] = {}
-        used_tracks: set[str] = set()
-        for _, index, track_id in candidates:
-            if index not in assignments and track_id not in used_tracks:
-                assignments[index] = track_id
-                used_tracks.add(track_id)
-        return assignments, used_tracks
+        for index, column in _minimum_cost_assignment(cost):
+            if cost[index][column] < ungated:
+                assignments[index] = track_ids[column]
+        return assignments, set(assignments.values())
 
     def scan_many(self, targets: list[dict]) -> list[dict]:
         """Measure one target set and associate detections without truth IDs.
