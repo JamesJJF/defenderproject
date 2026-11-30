@@ -89,3 +89,37 @@ def test_telemetry_packets_validate():
     capture = _CapturePublisher()
     run_scenario(_small_scenario(), telemetry=capture)
     assert capture.count > 0
+
+
+def test_seeded_sensor_tracks_preserve_run_determinism():
+    from sensors.multi_target_radar import MultiTargetRadar
+
+    scenario = _small_scenario()
+    first = run_scenario(
+        scenario, sensor_model=MultiTargetRadar(seed=99, noise_std=0.1)
+    ).to_dict()
+    second = run_scenario(
+        scenario, sensor_model=MultiTargetRadar(seed=99, noise_std=0.1)
+    ).to_dict()
+    assert first == second
+
+
+def test_guidance_cannot_bypass_sensor_tracks_for_ground_truth():
+    class ShiftedRadar:
+        def scan_many(self, targets):
+            return [{
+                "id": target["id"],
+                "type": target["type"],
+                "threat_level": target["threat_level"],
+                "detected": True,
+                "source": "RADAR",
+                "position_estimate": (100000.0, 100000.0, 100000.0),
+                "velocity": (0.0, 0.0, 0.0),
+                "acceleration": (0.0, 0.0, 0.0),
+                "position_variance_m2": 1.0,
+                "confidence": 1.0,
+            } for target in targets]
+
+    result = run_scenario(_small_scenario(), sensor_model=ShiftedRadar())
+    assert result.neutralized == 0
+    assert result.leaked + result.breached == result.threats_total

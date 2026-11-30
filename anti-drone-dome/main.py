@@ -1976,6 +1976,7 @@ def _run_swarm_mission(scenario_id, *, telemetry_udp=None,
     """
     import numpy as np
 
+    from sensors.multi_target_radar import MultiTargetRadar
     from swarm.coordinator import SwarmCoordinator
     from swarm.rf_link import RfLinkModel
     from swarm.scenario import get_swarm_scenario
@@ -2028,6 +2029,12 @@ def _run_swarm_mission(scenario_id, *, telemetry_udp=None,
         publisher = SwarmTelemetryPublisher.from_endpoint(telemetry_udp)
 
     dt = 1.0 / 240.0
+    radar = MultiTargetRadar(
+        seed=scenario.seed,
+        noise_std=0.0,
+        max_range=coord_spec.rf_link.max_range_m,
+        dt=dt,
+    )
     max_steps = int(scenario.duration_limit_s / dt)
     intercept_r = scenario.intercept_radius_m
     breach_r = scenario.breach_radius_m
@@ -2127,12 +2134,12 @@ def _run_swarm_mission(scenario_id, *, telemetry_udp=None,
                 state = it["drone"].get_state()
                 state["id"] = it["spec"].id
                 interceptor_states.append(state)
-            threat_tracks = [{
-                "id": th["spec"].id, "type": th["spec"].type,
+            threat_tracks = radar.scan_many([{
+                "id": th["spec"].id,
+                "type": th["spec"].type,
                 "threat_level": th["spec"].threat_level,
-                "position_estimate": list(th["munition"].get_position()),
-                "velocity": list(th["munition"].get_velocity()),
-            } for th in active_threats]
+                "position": list(th["munition"].get_position()),
+            } for th in active_threats])
 
             coord_state = {
                 "position": list(coordinator_body.get_position()),
@@ -2140,16 +2147,11 @@ def _run_swarm_mission(scenario_id, *, telemetry_udp=None,
             }
             plan = coordinator.plan(coord_state, interceptor_states, threat_tracks, t)
 
-            threat_by_id = {th["spec"].id: th for th in active_threats}
+            track_by_id = {track["id"]: track for track in threat_tracks}
             for it in active_interceptors:
                 order = plan.orders.get(it["spec"].id)
-                target = threat_by_id.get(order.assigned_threat_id) if order else None
-                if target is not None:
-                    track = {
-                        "detected": True,
-                        "position_estimate": list(target["munition"].get_position()),
-                        "velocity": list(target["munition"].get_velocity()),
-                    }
+                track = track_by_id.get(order.assigned_threat_id) if order else None
+                if track is not None:
                     it["drone"].apply_setpoint(
                         guidance.compute_guidance(it["drone"].get_state(), track)
                     )

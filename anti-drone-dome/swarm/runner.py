@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from guidance.intercept import PurePursuitGuidance  # noqa: E402
 from guidance.setpoint import ned_to_enu  # noqa: E402
 from scenarios import INTRUDER_TYPES  # noqa: E402
+from sensors.multi_target_radar import MultiTargetRadar  # noqa: E402
 from sim.airframe_profiles import get_airframe_profile  # noqa: E402
 from sim.flight_envelope import FlightEnvelope, limit_acceleration  # noqa: E402
 from swarm.coordinator import SwarmCoordinator  # noqa: E402
@@ -131,12 +132,7 @@ class SwarmRunResult:
         }
 
 
-def _guide(guidance, interceptor: _Interceptor, threat: _Threat) -> np.ndarray:
-    track = {
-        "detected": True,
-        "position_estimate": threat.position.tolist(),
-        "velocity": threat.velocity.tolist(),
-    }
+def _guide(guidance, interceptor: _Interceptor, track: dict) -> np.ndarray:
     setpoint = guidance.compute_guidance(
         {"position": interceptor.position.tolist(),
          "velocity": interceptor.velocity.tolist()},
@@ -154,11 +150,18 @@ def run_scenario(
     policy: str | None = None,
     telemetry: SwarmTelemetryPublisher | None = None,
     max_time_s: float | None = None,
+    sensor_model: MultiTargetRadar | None = None,
 ) -> SwarmRunResult:
     seed = int(scenario.seed if seed is None else seed)
     policy = policy or scenario.coordinator.policy
     center = np.asarray(scenario.protected_center_enu_m, dtype=float)
     guidance = PurePursuitGuidance()
+    radar = sensor_model or MultiTargetRadar(
+        seed=seed,
+        noise_std=0.0,
+        max_range=scenario.coordinator.rf_link.max_range_m,
+        dt=_DT,
+    )
 
     rf_model = RfLinkModel(scenario.coordinator.rf_link, seed=seed)
     coordinator = SwarmCoordinator(
@@ -188,10 +191,19 @@ def run_scenario(
         if not active_threats or not active_interceptors:
             break
 
+        sensor_tracks = radar.scan_many([
+            {
+                "id": threat.id,
+                "type": threat.type,
+                "threat_level": threat.threat_level,
+                "position": threat.position,
+            }
+            for threat in active_threats
+        ])
         plan = coordinator.plan(
             coord_state,
             [it.state_dict() for it in active_interceptors],
-            [th.track_dict() for th in active_threats],
+            sensor_tracks,
             t,
         )
 
@@ -201,10 +213,10 @@ def run_scenario(
                 retasking_events += 1
             prev_states[iid] = order.state
 
-        threat_by_id = {th.id: th for th in active_threats}
+        track_by_id = {track["id"]: track for track in sensor_tracks}
         for interceptor in active_interceptors:
             order = plan.orders.get(interceptor.id)
-            target = threat_by_id.get(order.assigned_threat_id) if order else None
+            target = track_by_id.get(order.assigned_threat_id) if order else None
             if target is not None:
                 cmd = _guide(guidance, interceptor, target)
             else:
