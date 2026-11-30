@@ -1,8 +1,9 @@
-"""Independent constant-acceleration tracks for a multi-target radar scan.
+"""Independent constant-acceleration tracks with gated one-to-one association.
 
 ``RadarNode`` intentionally preserves its single-target API. This composition
-uses its detection physics while owning one tracker per target id, so a swarm
-coordinator can consume measured tracks instead of ground-truth states.
+uses its detection physics while owning measurement-driven tracks. Simulator
+truth IDs are accepted only for input validation and scoring; they are never
+used as association keys. Output IDs are internal, opaque track identifiers.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from sensors.radar import KalmanTracker, RadarNode
 
 _DT = 1.0 / 240.0
 _MAX_TARGETS = 64
+_MAX_COAST_MISSES = 30
 
 
 class MultiTargetRadar:
@@ -68,6 +70,10 @@ class MultiTargetRadar:
         self._latency_queue = deque()
         self._last_delivered: list[dict] = []
         self._scan_calls = 0
+        self._next_track_id = 1
+        self._total_created = 0
+        self._total_deleted = 0
+        self._dropped_measurements = 0
 
     @property
     def tracked_target_count(self) -> int:
@@ -75,6 +81,15 @@ class MultiTargetRadar:
 
     def last_tracks(self) -> list[dict]:
         return [dict(track) for track in self._last_delivered]
+
+    def metrics(self) -> dict[str, int]:
+        """Bounded lifecycle counters, not identity or accuracy claims."""
+        return {
+            "active_tracks": len(self._tracks),
+            "total_created": self._total_created,
+            "total_deleted": self._total_deleted,
+            "dropped_measurements": self._dropped_measurements,
+        }
 
     def reset_latency(self) -> None:
         self._latency_queue.clear()
@@ -92,31 +107,49 @@ class MultiTargetRadar:
             acceleration_alpha=self._acceleration_alpha,
         )
 
-    def _track_output(self, target: dict, state: dict, *, coasted: bool) -> dict:
+    def _track_output(self, track_id: str, state: dict, *, coasted: bool) -> dict:
         tracker = state["tracker"]
-        hits = state["hits"]
         return {
             "detected": True,
             "source": "RADAR",
-            "id": target["id"],
-            "type": target.get("type", "unknown"),
-            "threat_level": target.get("threat_level", "MEDIUM"),
+            "id": track_id,
+            "type": state["type"],
+            "threat_level": state["threat_level"],
             "position_estimate": tracker.pos,
             "velocity": tracker.vel,
             "acceleration": tracker.acc,
             "position_variance_m2": tracker.position_variance_m2,
-            "confidence": min(1.0, hits / 15.0),
+            "confidence": min(1.0, state["hits"] / 15.0),
             "locked": state["locked"],
             "coasted": coasted,
             "measurement_time_s": self._measurement_time_s(),
         }
 
-    def scan_many(self, targets: list[dict]) -> list[dict]:
-        """Measure one target set and return independent tracks, never truth rows.
+    def _associate(self, measurements: list[dict]) -> tuple[dict[int, str], set[str]]:
+        """Deterministic gated one-to-one assignment with stable internal IDs."""
+        candidates: list[tuple[float, int, str]] = []
+        for index, measurement in enumerate(measurements):
+            for track_id, state in self._tracks.items():
+                tracker = state["tracker"]
+                distance = float(np.linalg.norm(tracker.pos - measurement["position"]))
+                gate = max(1.0, 4.0 * float(np.sqrt(tracker.position_variance_m2)))
+                if np.isfinite(distance) and distance <= gate:
+                    candidates.append((distance, index, track_id))
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+        assignments: dict[int, str] = {}
+        used_tracks: set[str] = set()
+        for _, index, track_id in candidates:
+            if index not in assignments and track_id not in used_tracks:
+                assignments[index] = track_id
+                used_tracks.add(track_id)
+        return assignments, used_tracks
 
-        Each target requires ``id`` and ``position``. Optional fields are
-        ``type``, ``threat_level``, and ``rcs``. Target velocity is deliberately
-        not read: velocity and acceleration come only from each Kalman tracker.
+    def scan_many(self, targets: list[dict]) -> list[dict]:
+        """Measure one target set and associate detections without truth IDs.
+
+        Each target requires ``id`` and ``position`` for validation and external
+        scoring. The ID is deliberately not used for track association. Target
+        velocity and acceleration are never read.
         """
         if len(targets) > _MAX_TARGETS:
             raise ValueError(f"a scan is bounded to {_MAX_TARGETS} targets")
@@ -125,24 +158,11 @@ class MultiTargetRadar:
             raise ValueError("target ids must be unique non-empty strings")
 
         self._scan_calls += 1
-        output: list[dict] = []
+        measurements: list[dict] = []
         for target in targets:
             position = np.asarray(target["position"], dtype=float)
             if position.shape != (3,) or not np.all(np.isfinite(position)):
                 raise ValueError(f"target {target['id']} position must be finite ENU xyz")
-            state = self._tracks.get(target["id"])
-            if state is None:
-                state = {
-                    "tracker": None,
-                    "hits": 0,
-                    "locked": False,
-                    "misses": 0,
-                    "previous_measurement": None,
-                    "previous_time_s": None,
-                    "velocity_seeded": False,
-                }
-                self._tracks[target["id"]] = state
-
             in_beam, range_m, _, _ = self._physics._in_beam(position)
             rcs = max(float(target.get("rcs", 0.05)), 1e-4)
             detected = bool(
@@ -150,55 +170,89 @@ class MultiTargetRadar:
                 and self._rng.random() <= self._physics._detection_model.p_detect(range_m, rcs)
             )
             if detected:
-                measurement = position + self._rng.normal(0.0, self._noise_std, 3)
-                if state["tracker"] is None:
-                    state["tracker"] = self._new_tracker(measurement)
-                elif not state["velocity_seeded"] and state["previous_measurement"] is not None:
-                    elapsed = max(
-                        self._measurement_time_s() - state["previous_time_s"],
-                        _DT,
-                    )
-                    # Bootstrap from sensor samples only; never read target velocity.
-                    state["tracker"].x[3:6] = (
-                        measurement - state["previous_measurement"]
-                    ) / elapsed
-                    state["velocity_seeded"] = True
-                state["tracker"].step(measurement)
-                state["previous_measurement"] = measurement
-                state["previous_time_s"] = self._measurement_time_s()
-                state["hits"] = min(state["hits"] + 1, 30)
-                state["locked"] = state["locked"] or state["hits"] >= 15
-                state["misses"] = 0
-                output.append(self._track_output(target, state, coasted=False))
-            else:
-                state["misses"] += 1
-                if state["tracker"] is not None:
-                    state["tracker"].step(None)
-                if state["locked"] and state["misses"] <= 30:
-                    output.append(self._track_output(target, state, coasted=True))
+                measurements.append({
+                    "position": position + self._rng.normal(0.0, self._noise_std, 3),
+                    "type": target.get("type", "unknown"),
+                    "threat_level": target.get("threat_level", "MEDIUM"),
+                })
 
         if self._false_alarm_probability and self._rng.random() < self._false_alarm_probability:
             angle = self._rng.uniform(0.0, 2.0 * np.pi)
             distance = self._rng.uniform(0.1 * self._physics.max_range, self._physics.max_range)
-            false_position = (
-                float(self._physics.station_pos[0] + distance * np.cos(angle)),
-                float(self._physics.station_pos[1] + distance * np.sin(angle)),
-                float(self._rng.uniform(1.0, 0.25 * self._physics.max_range)),
-            )
-            output.append({
-                "detected": True,
-                "source": "RADAR",
-                "id": f"false-alarm-{self._scan_calls}",
+            measurements.append({
+                "position": np.array([
+                    float(self._physics.station_pos[0] + distance * np.cos(angle)),
+                    float(self._physics.station_pos[1] + distance * np.sin(angle)),
+                    float(self._rng.uniform(1.0, 0.25 * self._physics.max_range)),
+                ]),
                 "type": "false_alarm",
                 "threat_level": "LOW",
-                "position_estimate": false_position,
-                "velocity": (0.0, 0.0, 0.0),
-                "acceleration": (0.0, 0.0, 0.0),
-                "position_variance_m2": max(self._noise_std**2, 25.0),
-                "confidence": 0.05,
                 "false_alarm": True,
-                "measurement_time_s": self._measurement_time_s(),
             })
+
+        for state in self._tracks.values():
+            if state["tracker"] is not None:
+                state["tracker"].step(None)
+            state["misses"] += 1
+
+        assignments, _ = self._associate(measurements)
+        output: list[dict] = []
+        for index, track_id in assignments.items():
+            measurement = measurements[index]
+            state = self._tracks[track_id]
+            tracker = state["tracker"]
+            if not state["velocity_seeded"] and state["previous_measurement"] is not None:
+                elapsed = max(
+                    self._measurement_time_s() - state["previous_time_s"],
+                    _DT,
+                )
+                tracker.x[3:6] = (
+                    measurement["position"] - state["previous_measurement"]
+                ) / elapsed
+                state["velocity_seeded"] = True
+            tracker.step(measurement["position"])
+            state["previous_measurement"] = measurement["position"]
+            state["previous_time_s"] = self._measurement_time_s()
+            state["hits"] = min(state["hits"] + 1, 30)
+            state["locked"] = state["locked"] or state["hits"] >= 15
+            state["misses"] = 0
+            state["type"] = measurement["type"]
+            state["threat_level"] = measurement["threat_level"]
+            output.append(self._track_output(track_id, state, coasted=False))
+
+        expired = []
+        for track_id, state in self._tracks.items():
+            if track_id in assignments.values():
+                continue
+            if state["misses"] > _MAX_COAST_MISSES:
+                expired.append(track_id)
+            elif state["locked"]:
+                output.append(self._track_output(track_id, state, coasted=True))
+        for track_id in expired:
+            del self._tracks[track_id]
+            self._total_deleted += 1
+
+        for index, measurement in enumerate(measurements):
+            if index in assignments:
+                continue
+            if len(self._tracks) >= _MAX_TARGETS:
+                self._dropped_measurements += 1
+                continue
+            track_id = f"track-{self._next_track_id}"
+            self._next_track_id += 1
+            self._tracks[track_id] = {
+                "tracker": self._new_tracker(measurement["position"]),
+                "hits": 1,
+                "locked": False,
+                "misses": 0,
+                "previous_measurement": measurement["position"],
+                "previous_time_s": self._measurement_time_s(),
+                "velocity_seeded": False,
+                "type": measurement["type"],
+                "threat_level": measurement["threat_level"],
+            }
+            self._total_created += 1
+            output.append(self._track_output(track_id, self._tracks[track_id], coasted=False))
 
         self._latency_queue.append(output)
         if len(self._latency_queue) <= self._latency_steps:
