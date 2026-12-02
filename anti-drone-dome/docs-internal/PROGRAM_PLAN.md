@@ -55,7 +55,7 @@ State these explicitly in every external document:
 
 These block handing documentation to any specialist. If a reviewer finds them first, the room is lost.
 
-**2.1 — The swarm runs on omniscient sensors.** `main.py:2095-2100` and `swarm/runner.py:135-138,195` feed **ground-truth** positions and velocities straight into `coordinator.plan()`. The cause is structural: `sensors/radar.py:RadarNode.scan()` handles exactly one target — one `self._tracker`, one `_locked`/`_hits`/`_miss_count` state machine. The headline "coordinated swarm vs saturation attack" claim currently has no sensing in the loop. **No swarm claim belongs in any document until this is fixed.** Status: OPEN.
+**2.1 — The swarm runs on omniscient sensors.** The former PyBullet and headless paths fed **ground-truth** positions and velocities straight into `coordinator.plan()` because `RadarNode.scan()` was structurally single-target. **Code fixed 2026-12-02:** `MultiTargetRadar` now produces noisy per-target measurements, deterministic local track association, coasting, and expiry; both coordinator assignment and interceptor guidance consume only those `track-*` estimates. A configurable channel timestep prevents headless velocity inflation. The complete suite passes 223 tests, including identity, association, timestep, and original swarm-outcome regressions. **Performance claims remain blocked until the full campaign is re-run and reviewed with this measured sensor path.** Status: CODE FIXED; CAMPAIGN RE-MEASUREMENT OPEN.
 
 **2.2 — Test count stated three ways.** `implementation-status.md:31` says 99; `results/current-evidence.md:7` says 42; the suite is now **136**. Fix: CI emits the count as an artifact; docs cite the artifact, never a hand-typed number. Status: OPEN.
 

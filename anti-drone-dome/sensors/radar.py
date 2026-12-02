@@ -136,7 +136,11 @@ class RadarNode:
         false_alarm_probability: float = 0.0,
         seed: int | None = None,
         detection_model=None,
+        time_step: float = _DT,
     ):
+        if time_step <= 0.0:
+            raise ValueError("radar time_step must be positive")
+        self._dt = float(time_step)
         self.station_pos      = np.array(station_pos,      dtype=float)
         self.protected_center = np.array(protected_center, dtype=float)
         self.max_range        = max_range
@@ -212,9 +216,9 @@ class RadarNode:
         track = dict(self._last_delivered_track)
         measurement_time = float(track.get(
             "measurement_time_s",
-            self._scan_calls * _DT,
+            self._scan_calls * self._dt,
         ))
-        current_time = self._scan_calls * _DT
+        current_time = self._scan_calls * self._dt
         age = max(0.0, current_time - measurement_time)
         position = np.asarray(track["position_estimate"], dtype=float)
         velocity = np.asarray(
@@ -255,7 +259,7 @@ class RadarNode:
 
     def _measurement_time_s(self) -> float:
         """Simulation epoch of the state sampled by the current scan call."""
-        return max(0.0, (self._scan_calls - 1) * _DT)
+        return max(0.0, (self._scan_calls - 1) * self._dt)
 
     # ------------------------------------------------------------------
     def scan(self, true_pos: tuple, target_rcs: float = 0.05) -> dict:
@@ -387,7 +391,7 @@ class RadarNode:
             self._tracker = KalmanTracker(
                 meas,
                 self._noise_std,
-                dt=_DT * self._dwell_steps,
+                dt=self._dt * self._dwell_steps,
                 process_noise=self._process_noise,
                 acceleration_alpha=self._acceleration_alpha,
             )
@@ -432,3 +436,167 @@ class RadarNode:
 
     def track_confidence(self) -> float:
         return min(1.0, self._hits / 15.0)
+
+
+class MultiTargetRadar:
+    """Measurement channels plus deterministic multi-target track association.
+
+    ``RadarNode`` remains the single-target API used by the original engagement.
+    This wrapper gives each physical return its own detection channel, then
+    associates the *noisy estimates* with local tracks by predicted position.
+    Scenario target IDs are used only to select a measurement channel and are
+    never exposed to the coordinator. Returned ``track-*`` IDs are sensor-local.
+    """
+
+    def __init__(
+        self,
+        *,
+        association_gate_m: float = 20.0,
+        max_coast_s: float = 1.0,
+        dt: float = _DT,
+        **radar_kwargs,
+    ):
+        if association_gate_m <= 0.0 or max_coast_s < 0.0 or dt <= 0.0:
+            raise ValueError("association gate, coast time, and dt must be valid")
+        self.association_gate_m = float(association_gate_m)
+        self.max_coast_s = float(max_coast_s)
+        self.dt = float(dt)
+        self._radar_kwargs = dict(radar_kwargs)
+        self._seed = self._radar_kwargs.pop("seed", None)
+        self._channels: dict[str, RadarNode] = {}
+        self._tracks: dict[str, dict] = {}
+        self._last_update: dict[str, float] = {}
+        self._next_track = 1
+        self._time_s = 0.0
+
+    def _channel(self, target_id: str) -> RadarNode:
+        channel = self._channels.get(target_id)
+        if channel is None:
+            options = dict(self._radar_kwargs)
+            options["time_step"] = self.dt
+            if self._seed is not None:
+                options["seed"] = int(self._seed) + len(self._channels)
+            channel = RadarNode(**options)
+            self._channels[target_id] = channel
+        return channel
+
+    @staticmethod
+    def _project(track: dict, timestamp_s: float) -> dict:
+        projected = dict(track)
+        previous_time = float(track.get("projected_to_time_s", timestamp_s))
+        age = max(0.0, float(timestamp_s) - previous_time)
+        position = np.asarray(track["position_estimate"], dtype=float)
+        velocity = np.asarray(track.get("velocity", (0.0, 0.0, 0.0)), dtype=float)
+        acceleration = np.asarray(
+            track.get("acceleration", (0.0, 0.0, 0.0)), dtype=float
+        )
+        projected["position_estimate"] = tuple(
+            position + velocity * age + 0.5 * acceleration * age**2
+        )
+        projected["velocity"] = tuple(velocity + acceleration * age)
+        projected["track_age_s"] = float(track.get("track_age_s", 0.0)) + age
+        projected["projected_to_time_s"] = float(timestamp_s)
+        return projected
+
+    @staticmethod
+    def _public(track: dict) -> dict:
+        public = dict(track)
+        public["detected"] = True
+        public["position_estimate"] = tuple(
+            float(v) for v in public["position_estimate"]
+        )
+        public["velocity"] = tuple(float(v) for v in public["velocity"])
+        public["acceleration"] = tuple(
+            float(v) for v in public.get("acceleration", (0.0, 0.0, 0.0))
+        )
+        return public
+
+    def scan_many(self, targets: list[dict], timestamp_s: float | None = None) -> list[dict]:
+        """Return associated measurements, never scenario ground-truth state.
+
+        Each target mapping needs ``id`` and ``position``; ``rcs``, ``type``,
+        and ``threat_level`` are optional measurement metadata. Association is
+        global greedy nearest-neighbor with one measurement per track and one
+        track per measurement, stable under input ordering.
+        """
+        if timestamp_s is None:
+            self._time_s += self.dt
+        else:
+            self._time_s = float(timestamp_s)
+        now = self._time_s
+        detections = []
+        for target in targets:
+            channel = self._channel(str(target["id"]))
+            result = channel.scan(
+                tuple(target["position"]),
+                target_rcs=float(target.get("rcs", 0.05)),
+            )
+            if not result.get("detected"):
+                continue
+            result = dict(result)
+            latency_s = channel._latency_steps * self.dt
+            result["measurement_time_s"] = now - latency_s
+            result["track_age_s"] = latency_s
+            result["projected_to_time_s"] = now
+            result.setdefault("confidence", channel.track_confidence())
+            result["type"] = target.get("type", "unknown")
+            result["threat_level"] = target.get("threat_level", "MEDIUM")
+            detections.append(result)
+
+        previous = self._tracks
+        candidates = []
+        for detection_index, detection in enumerate(detections):
+            measured = np.asarray(detection["position_estimate"], dtype=float)
+            for track_id, track in previous.items():
+                predicted = self._project(track, now)
+                distance = float(np.linalg.norm(
+                    measured - np.asarray(predicted["position_estimate"], dtype=float)
+                ))
+                candidates.append((distance, detection_index, track_id))
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+
+        matched_detections = set()
+        matched_tracks = set()
+        associations = []
+        for distance, detection_index, track_id in candidates:
+            if distance > self.association_gate_m:
+                continue
+            if detection_index in matched_detections or track_id in matched_tracks:
+                continue
+            matched_detections.add(detection_index)
+            matched_tracks.add(track_id)
+            associations.append((detection_index, track_id))
+
+        updated: dict[str, dict] = {}
+        last_update: dict[str, float] = {}
+        for track_id, track in previous.items():
+            if track_id in matched_tracks:
+                continue
+            coasted = self._project(track, now)
+            if now - self._last_update[track_id] <= self.max_coast_s:
+                coasted["coasted"] = True
+                coasted["confidence"] = float(track.get("confidence", 0.5)) * 0.95
+                updated[track_id] = coasted
+                last_update[track_id] = self._last_update[track_id]
+
+        for detection_index, track_id in associations:
+            track = dict(detections[detection_index])
+            track["id"] = track_id
+            track["coasted"] = False
+            updated[track_id] = track
+            last_update[track_id] = now
+
+        for detection_index, detection in enumerate(detections):
+            if detection_index in matched_detections:
+                continue
+            track_id = f"track-{self._next_track:03d}"
+            self._next_track += 1
+            track = dict(detection)
+            track["id"] = track_id
+            track["coasted"] = False
+            updated[track_id] = track
+            last_update[track_id] = now
+
+        self._tracks = updated
+        self._last_update = last_update
+        return [self._public(updated[track_id]) for track_id in sorted(updated)]

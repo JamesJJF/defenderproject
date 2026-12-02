@@ -94,8 +94,8 @@ pipelines to it.
 
 ## Known open defects
 
-See `docs-internal/PROGRAM_PLAN.md` §2. The most important: the swarm path
-currently feeds **ground-truth** target state into the coordinator
-(`main.py:2095-2100`, `swarm/runner.py:135-138`), because `RadarNode` is
-structurally single-target. **No swarm performance claim belongs in any document
-until that is fixed.**
+See `docs-internal/PROGRAM_PLAN.md` §2. The ground-truth coordinator feed was
+replaced on 2026-12-02 with `MultiTargetRadar` measurement channels and local
+track association. The full suite passes, but **no swarm performance claim
+belongs in any document until the campaign is re-run with the measured sensor
+path.**

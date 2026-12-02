@@ -24,6 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from guidance.intercept import PurePursuitGuidance  # noqa: E402
 from guidance.setpoint import ned_to_enu  # noqa: E402
 from scenarios import INTRUDER_TYPES  # noqa: E402
+from sensors.radar import MultiTargetRadar  # noqa: E402
 from sim.airframe_profiles import get_airframe_profile  # noqa: E402
 from sim.flight_envelope import FlightEnvelope, limit_acceleration  # noqa: E402
 from swarm.coordinator import SwarmCoordinator  # noqa: E402
@@ -86,15 +87,6 @@ class _Threat:
         self.status = "ACTIVE"
         self.resolved_time: float | None = None
 
-    def track_dict(self) -> dict:
-        return {
-            "id": self.id,
-            "type": self.type,
-            "threat_level": self.threat_level,
-            "position_estimate": self.position.tolist(),
-            "velocity": self.velocity.tolist(),
-        }
-
 
 @dataclass
 class SwarmRunResult:
@@ -131,12 +123,9 @@ class SwarmRunResult:
         }
 
 
-def _guide(guidance, interceptor: _Interceptor, threat: _Threat) -> np.ndarray:
-    track = {
-        "detected": True,
-        "position_estimate": threat.position.tolist(),
-        "velocity": threat.velocity.tolist(),
-    }
+def _guide(guidance, interceptor: _Interceptor, measured_track: dict) -> np.ndarray:
+    track = dict(measured_track)
+    track["detected"] = True
     setpoint = guidance.compute_guidance(
         {"position": interceptor.position.tolist(),
          "velocity": interceptor.velocity.tolist()},
@@ -172,6 +161,14 @@ def run_scenario(
 
     interceptors = [_Interceptor(spec) for spec in scenario.interceptors]
     threats = [_Threat(spec, center) for spec in scenario.threats]
+    radar_options = dict(scenario.coordinator.compute.get("radar", {}))
+    radar_options.setdefault("station_pos", (center[0], center[1], 10.0))
+    radar_options.setdefault("protected_center", tuple(center))
+    radar_options.setdefault("max_range", 5000.0)
+    radar_options.setdefault("noise_std", 0.5)
+    radar_options.setdefault("seed", seed + 1)
+    radar_options.setdefault("dt", _DT)
+    radar = MultiTargetRadar(**radar_options)
 
     max_time_s = float(max_time_s or scenario.duration_limit_s)
     intercept_r = scenario.intercept_radius_m
@@ -188,10 +185,20 @@ def run_scenario(
         if not active_threats or not active_interceptors:
             break
 
+        threat_tracks = radar.scan_many([
+            {
+                "id": th.id,
+                "type": th.type,
+                "threat_level": th.threat_level,
+                "position": th.position.tolist(),
+                "rcs": INTRUDER_TYPES.get(th.type, {}).get("rcs", 0.05),
+            }
+            for th in active_threats
+        ], timestamp_s=t)
         plan = coordinator.plan(
             coord_state,
             [it.state_dict() for it in active_interceptors],
-            [th.track_dict() for th in active_threats],
+            threat_tracks,
             t,
         )
 
@@ -201,7 +208,7 @@ def run_scenario(
                 retasking_events += 1
             prev_states[iid] = order.state
 
-        threat_by_id = {th.id: th for th in active_threats}
+        threat_by_id = {track["id"]: track for track in threat_tracks}
         for interceptor in active_interceptors:
             order = plan.orders.get(interceptor.id)
             target = threat_by_id.get(order.assigned_threat_id) if order else None

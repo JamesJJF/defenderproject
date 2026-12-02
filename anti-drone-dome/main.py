@@ -92,7 +92,7 @@ from sim.physics         import PhysicsWorld
 from sim.camera_debug_ui import CameraZoomDebugUi
 from sim.drone      import Drone, LoiteringMunition
 from sim.waypoints  import WaypointNavigator
-from sensors.radar  import RadarNode
+from sensors.radar  import MultiTargetRadar, RadarNode
 from sensors.camera import RenderedCameraSensor
 from sensors.fusion import TrackFusion
 from comms.datalink    import DataLink
@@ -2022,6 +2022,18 @@ def _run_swarm_mission(scenario_id, *, telemetry_udp=None,
         RfLinkModel(coord_spec.rf_link, seed=scenario.seed),
         protected_center=tuple(center), guidance=guidance, policy=coord_spec.policy,
     )
+    swarm_radar_options = dict(coord_spec.compute.get("radar", {}))
+    swarm_radar_options.setdefault("station_pos", (center[0], center[1], 10.0))
+    swarm_radar_options.setdefault("protected_center", tuple(center))
+    swarm_radar_options.setdefault("max_range", environment["radar_max_range_m"])
+    swarm_radar_options.setdefault("elev_max_deg", environment["radar_elevation_max_deg"])
+    swarm_radar_options.setdefault("noise_std", environment["radar_noise_std_m"])
+    swarm_radar_options.setdefault("process_noise", environment.get("radar_process_noise", 5.0))
+    swarm_radar_options.setdefault("dwell_steps", environment.get("radar_dwell_steps", 1))
+    swarm_radar_options.setdefault("latency_steps", environment.get("radar_latency_steps", 0))
+    swarm_radar_options.setdefault("seed", scenario.seed + 1)
+    swarm_radar_options.setdefault("dt", 1.0 / 240.0)
+    swarm_radar = MultiTargetRadar(**swarm_radar_options)
 
     publisher = None
     if telemetry_udp:
@@ -2127,12 +2139,16 @@ def _run_swarm_mission(scenario_id, *, telemetry_udp=None,
                 state = it["drone"].get_state()
                 state["id"] = it["spec"].id
                 interceptor_states.append(state)
-            threat_tracks = [{
-                "id": th["spec"].id, "type": th["spec"].type,
-                "threat_level": th["spec"].threat_level,
-                "position_estimate": list(th["munition"].get_position()),
-                "velocity": list(th["munition"].get_velocity()),
-            } for th in active_threats]
+            threat_tracks = swarm_radar.scan_many([
+                {
+                    "id": th["spec"].id,
+                    "type": th["spec"].type,
+                    "threat_level": th["spec"].threat_level,
+                    "position": list(th["munition"].get_position()),
+                    "rcs": INTRUDER_TYPES.get(th["spec"].type, {}).get("rcs", 0.05),
+                }
+                for th in active_threats
+            ], timestamp_s=t)
 
             coord_state = {
                 "position": list(coordinator_body.get_position()),
@@ -2140,16 +2156,13 @@ def _run_swarm_mission(scenario_id, *, telemetry_udp=None,
             }
             plan = coordinator.plan(coord_state, interceptor_states, threat_tracks, t)
 
-            threat_by_id = {th["spec"].id: th for th in active_threats}
+            threat_by_id = {track["id"]: track for track in threat_tracks}
             for it in active_interceptors:
                 order = plan.orders.get(it["spec"].id)
                 target = threat_by_id.get(order.assigned_threat_id) if order else None
                 if target is not None:
-                    track = {
-                        "detected": True,
-                        "position_estimate": list(target["munition"].get_position()),
-                        "velocity": list(target["munition"].get_velocity()),
-                    }
+                    track = dict(target)
+                    track["detected"] = True
                     it["drone"].apply_setpoint(
                         guidance.compute_guidance(it["drone"].get_state(), track)
                     )
