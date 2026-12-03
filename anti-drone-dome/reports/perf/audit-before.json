@@ -1,0 +1,62 @@
+{
+  "schema": "aegis.perf-baseline.v1",
+  "label": "audit-before",
+  "generated_utc": "2026-12-03T22:46:09.897132+00:00",
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 186 Stepping 3, GenuineIntel",
+    "python": "3.12.16",
+    "numpy": "2.4.6"
+  },
+  "host_normalization_us": 11.084950005169958,
+  "units": "microseconds per call unless noted",
+  "numpy_primitives_us": {
+    "np_clip_scalar": 2.207685000030324,
+    "python_clamp_scalar": 0.11857899997266941,
+    "np_cross_3vec": 12.65567500013276,
+    "np_cross_1000x3": 18.56920000136597,
+    "np_norm_3vec": 0.9318800002802163,
+    "math_norm_3vec": 0.04113849994610064,
+    "np_norm_1000rows": 11.084950005169958
+  },
+  "guidance_us": {
+    "compute_guidance": 41.424349998123944,
+    "time_to_intercept": 13.571980001870543
+  },
+  "kalman_us": {
+    "kalman_step_update": 20.26041999924928,
+    "kalman_step_coast": 3.1821800002944656
+  },
+  "assignment_us": {
+    "shape": [
+      20,
+      50
+    ],
+    "build_cost_matrix": 14426.433335756883,
+    "hungarian_assignment": 23719.366664105717,
+    "greedy_priority_assignment": 181.82499989052303,
+    "threat_priority_per_call": 2.2063849995902274
+  },
+  "pybullet_us": {
+    "bodies": 70,
+    "step_simulation": 25.953000003937632,
+    "api_2calls_per_body_total": 128.3819999662228,
+    "per_api_roundtrip": 0.91701428547302
+  },
+  "scenarios": {
+    "saturation_6v4": {
+      "threats": 6,
+      "interceptors": 4,
+      "wall_s": 0.487023900001077,
+      "sim_s": 12.150000000000038,
+      "real_time_factor": 24.94744097768748
+    },
+    "overwhelm_8v3": {
+      "threats": 8,
+      "interceptors": 3,
+      "wall_s": 0.5228314999985741,
+      "sim_s": 8.249999999999982,
+      "real_time_factor": 15.779462408103722
+    }
+  }
+}

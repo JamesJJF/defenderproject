@@ -140,24 +140,21 @@ def hungarian_assignment(cost):
         while True:
             used[j0] = True
             i0 = p[j0]
-            delta = np.inf
-            j1 = -1
-            for j in range(1, n + 1):
-                if used[j]:
-                    continue
-                cur = padded[i0 - 1, j - 1] - u[i0] - v[j]
-                if cur < minv[j]:
-                    minv[j] = cur
-                    way[j] = j0
-                if minv[j] < delta:
-                    delta = minv[j]
-                    j1 = j
-            for j in range(n + 1):
-                if used[j]:
-                    u[p[j]] += delta
-                    v[j] -= delta
-                else:
-                    minv[j] -= delta
+            # Vectorized equivalent of the per-column scan. Strict comparisons
+            # and first-minimum tie-breaking remain identical to the original
+            # loops, while np.add.at preserves duplicate potentials.
+            cur = padded[i0 - 1, :] - u[i0] - v[1:]
+            cur[used[1:]] = np.inf
+            improve = cur < minv[1:]
+            way[1:][improve] = j0
+            minv[1:] = np.minimum(minv[1:], cur)
+            remaining = minv[1:].copy()
+            remaining[used[1:]] = np.inf
+            delta = float(remaining.min())
+            j1 = int(np.argmin(remaining) + 1)
+            np.add.at(u, p[used], delta)
+            v[used] -= delta
+            minv[~used] -= delta
             j0 = j1
             if p[j0] == 0:
                 break
