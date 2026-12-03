@@ -413,6 +413,12 @@ def _print_help():
 # Single mission run
 # ======================================================================
 
+def _pad_start_enu(pad_key: str) -> tuple:
+    """World-ENU interceptor origin for the operator-selected launch pad."""
+    offset = PAD_OFFSETS.get(pad_key, PAD_OFFSETS["mid"])
+    return (0.0, -(_DOME_RADIUS + float(offset)), PAD_GROUND_Z_M)
+
+
 def _run_one_mission(
     state_q:       mp.Queue,
     ctrl_q:        mp.Queue,
@@ -432,8 +438,7 @@ def _run_one_mission(
     itype      = INTRUDER_TYPES[intruder_key]
     pattern    = ATTACK_PATTERNS[pattern_key]
     environment = get_environment_for_pattern(pattern_key)
-    pad_offset = PAD_OFFSETS.get(pad_key, PAD_OFFSETS["mid"])
-    int_start  = (0.0, 0.0, PAD_GROUND_Z_M)
+    int_start  = _pad_start_enu(pad_key)
     # Pad position in LOCAL_NED for the placeholder FC's takeoff/loiter
     # setpoint. ENU (0, 0, PAD_ALTITUDE_M)  →  NED (0, 0, -PAD_ALTITUDE_M).
     pad_position_ned = (0.0, 0.0, -PAD_ALTITUDE_M)
@@ -1993,6 +1998,7 @@ def _run_swarm_mission(scenario_id, *, telemetry_udp=None,
         return 2
 
     center = [float(c) for c in scenario.protected_center_enu_m]
+    environment = get_environment_for_pattern("direct")
     guidance = PurePursuitGuidance()
     world = PhysicsWorld(gui=False, site_config=None, render_backend="tiny")
 
