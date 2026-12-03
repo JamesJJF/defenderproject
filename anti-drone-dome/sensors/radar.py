@@ -83,13 +83,16 @@ class KalmanTracker:
             return
 
         meas = np.asarray(meas, dtype=float)
-        y = meas - self.H @ self.x
-        S = self.H @ self.P @ self.H.T + self.R
-        K = self.P @ self.H.T @ np.linalg.inv(S)
+        # H = [I | 0 | 0], so avoid three full 9x9 products in the
+        # position-measurement path. The Joseph covariance update is unchanged.
+        y = meas - self.x[:3]
+        S = self.P[:3, :3] + self.R
+        K = self.P[:, :3] @ np.linalg.inv(S)
         self.x += K @ y
         # Joseph form remains symmetric and positive semi-definite under
         # long runs and very low measurement noise.
-        residual_projection = np.eye(9) - K @ self.H
+        residual_projection = np.eye(9)
+        residual_projection[:, :3] -= K
         self.P = (
             residual_projection @ self.P @ residual_projection.T
             + K @ self.R @ K.T

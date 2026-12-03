@@ -128,3 +128,41 @@ def test_plan_is_deterministic():
     b = plan_b.orders["int-0"]
     assert (a.state, a.assigned_threat_id) == (b.state, b.assigned_threat_id)
     assert plan_a.link_health == plan_b.link_health
+
+
+
+def test_assignment_is_cached_at_datalink_rate_while_link_polls_every_tick():
+    coord = _coordinator()
+    interceptors = [_interceptor("int-0", [0.0, 0.0, 10.0])]
+    threats = [_threat("thr-0", [200.0, 0.0, 50.0])]
+    solves = 0
+    fresh = coord._fresh_assignment
+
+    def counted(states, tracks):
+        nonlocal solves
+        solves += 1
+        return fresh(states, tracks)
+
+    coord._fresh_assignment = counted
+    coord.plan(_COORD, interceptors, threats, 0.0)
+    poll_times = []
+    link = coord._links["int-0"].link
+    poll = link.poll
+
+    def observed(t):
+        poll_times.append(t)
+        return poll(t)
+
+    link.poll = observed
+    coord.plan(_COORD, interceptors, threats, 0.02)
+    coord.plan(_COORD, interceptors, threats, 0.09)
+    assert solves == 1
+    coord.plan(_COORD, interceptors, threats, 0.10)
+    assert solves == 2
+
+    changed = threats + [_threat("thr-1", [300.0, 0.0, 50.0])]
+    coord.plan(_COORD, interceptors, changed, 0.11)
+    assert solves == 3, "a roster change must invalidate the cache immediately"
+    coord.plan(_COORD, interceptors, changed, 0.09)
+    assert solves == 4, "a clock regression must not reuse future assignment data"
+    assert poll_times == [0.02, 0.09, 0.10, 0.11, 0.09]

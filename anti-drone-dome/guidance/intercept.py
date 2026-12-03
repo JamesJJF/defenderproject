@@ -46,6 +46,7 @@ import math
 import numpy as np
 
 from config import INTERCEPT_CONTACT_RADIUS_M, MAX_ACCEL
+from guidance._fastmath import clamp, cross3, dot3, norm3
 from guidance.setpoint import GuidanceSetpoint, enu_to_ned, los_yaw_ned
 
 _CONTACT_RADIUS_M = INTERCEPT_CONTACT_RADIUS_M
@@ -110,7 +111,7 @@ _STALL_PROGRESS_M = 0.15   # improvement in best range that counts as progress
 
 def _cap_accel(a_enu: np.ndarray) -> np.ndarray:
     """Saturate an acceleration vector to the guidance MAX_ACCEL envelope."""
-    mag = float(np.linalg.norm(a_enu))
+    mag = float(norm3(a_enu))
     if mag > MAX_ACCEL:
         return a_enu * (MAX_ACCEL / mag)
     return a_enu
@@ -192,7 +193,7 @@ class PurePursuitGuidance:
         a_est = np.array(target_track.get("acceleration", [0, 0, 0]), dtype=float)
 
         r_vec = t_pos - i_pos
-        rng   = float(np.linalg.norm(r_vec))
+        rng   = float(norm3(r_vec))
         if rng < 0.3:
             return GuidanceSetpoint()
         r_hat = r_vec / rng
@@ -206,22 +207,22 @@ class PurePursuitGuidance:
 
         # Vc: closing velocity = -d|r|/dt. Clamped to ≥0 — if the target is
         # opening, the λ̇ term would otherwise reverse sign and steer outward.
-        V_c = max(float(-np.dot(r_hat, v_rel)), 0.0)
+        V_c = max(float(-dot3(r_hat, v_rel)), 0.0)
 
         # ω_LOS = (r × v_rel) / |r|²;  λ̇_vec = ω_LOS × r_hat (engagement plane).
-        omega_LOS      = np.cross(r_vec, v_rel) / (rng * rng)
-        lambda_dot_vec = np.cross(omega_LOS, r_hat)
+        omega_LOS      = cross3(r_vec, v_rel) / (rng * rng)
+        lambda_dot_vec = cross3(omega_LOS, r_hat)
 
         # Term 1 — N'·Vc·λ̇  (classical PN)
         a_pn = self._N_prime * V_c * lambda_dot_vec
 
         # Term 2 — (N'/2)·a_target,⊥  (APN augmentation)
-        a_t_perp = a_est - float(np.dot(a_est, r_hat)) * r_hat
+        a_t_perp = a_est - float(dot3(a_est, r_hat)) * r_hat
         a_aug    = (self._N_prime / 2.0) * a_t_perp
 
         # Longitudinal closure — interceptor launches from rest; without an
         # axial term it would never accelerate toward the target.
-        v_para = float(np.dot(i_vel, r_hat))
+        v_para = float(dot3(i_vel, r_hat))
         a_lon  = _K_LON * (_V_INT - v_para) * r_hat
 
         a_apn = a_pn + a_aug + a_lon
@@ -264,7 +265,7 @@ class PurePursuitGuidance:
             target_track.get("track_confidence", 1.0),
         )
         try:
-            return float(np.clip(float(value), 0.0, 1.0))
+            return float(clamp(float(value), 0.0, 1.0))
         except (TypeError, ValueError):
             return 0.0
 
@@ -276,9 +277,9 @@ class PurePursuitGuidance:
     ) -> float | None:
         """Return the earliest positive constant-speed intercept solution."""
         speed = max(float(interceptor_speed), 1e-6)
-        a = float(np.dot(target_velocity, target_velocity) - speed**2)
-        b = 2.0 * float(np.dot(relative_position, target_velocity))
-        c = float(np.dot(relative_position, relative_position))
+        a = float(dot3(target_velocity, target_velocity) - speed**2)
+        b = 2.0 * float(dot3(relative_position, target_velocity))
+        c = float(dot3(relative_position, relative_position))
         roots = []
         if abs(a) < 1e-9:
             if abs(b) > 1e-9:
@@ -318,16 +319,16 @@ class PurePursuitGuidance:
         )
         if intercept_time is None:
             intercept_time = (
-                np.linalg.norm(relative_position)
+                norm3(relative_position)
                 / max(command_speed, 1.0)
             )
-        intercept_time = float(np.clip(intercept_time, 0.0, 20.0))
+        intercept_time = float(clamp(intercept_time, 0.0, 20.0))
 
         acceleration = np.asarray(target_acceleration, dtype=float)
-        acceleration_magnitude = float(np.linalg.norm(acceleration))
+        acceleration_magnitude = float(norm3(acceleration))
         if acceleration_magnitude > 20.0:
             acceleration *= 20.0 / acceleration_magnitude
-        acceleration *= float(np.clip(track_confidence, 0.0, 1.0))
+        acceleration *= float(clamp(track_confidence, 0.0, 1.0))
 
         lead_point = target_position.copy()
         for _ in range(2):
@@ -337,8 +338,8 @@ class PurePursuitGuidance:
                 + target_velocity * intercept_time
                 + 0.5 * acceleration * maneuver_horizon**2
             )
-            intercept_time = float(np.clip(
-                np.linalg.norm(lead_point - interceptor_position)
+            intercept_time = float(clamp(
+                norm3(lead_point - interceptor_position)
                 / max(command_speed, 1.0),
                 0.0,
                 20.0,
@@ -366,18 +367,18 @@ class PurePursuitGuidance:
                 _R_TAPER,
             )
 
-        maneuver_ratio = float(np.clip(target_maneuver / 14.0, 0.0, 1.0))
-        crossing_ratio = float(np.clip(
+        maneuver_ratio = float(clamp(target_maneuver / 14.0, 0.0, 1.0))
+        crossing_ratio = float(clamp(
             los_rate_rad_s * rng / max(closing_speed, 8.0),
             0.0,
             1.0,
         ))
-        closing_deficit = float(np.clip(
+        closing_deficit = float(clamp(
             (18.0 - closing_speed) / 18.0,
             0.0,
             1.0,
         ))
-        navigation_gain = float(np.clip(
+        navigation_gain = float(clamp(
             self._N_prime
             + 1.15 * maneuver_ratio
             + 0.85 * crossing_ratio
@@ -386,8 +387,8 @@ class PurePursuitGuidance:
             6.2,
         ))
 
-        closure_margin = float(np.clip(10.0 + rng / 18.0, 14.0, 31.0))
-        command_speed = float(np.clip(
+        closure_margin = float(clamp(10.0 + rng / 18.0, 14.0, 31.0))
+        command_speed = float(clamp(
             target_speed + closure_margin,
             42.0,
             self._design_speed_mps,
@@ -398,13 +399,13 @@ class PurePursuitGuidance:
             command_speed *= 0.88 + 0.12 * track_confidence / 0.45
         if energy_fraction < 0.25:
             command_speed *= 0.82 + 0.72 * energy_fraction
-        command_speed = float(np.clip(
+        command_speed = float(clamp(
             command_speed,
             min(36.0, self._design_speed_mps),
             self._design_speed_mps,
         ))
 
-        longitudinal_gain = float(np.clip(
+        longitudinal_gain = float(clamp(
             2.8 + rng / 180.0 + 0.9 * closing_deficit,
             2.8,
             5.4,
@@ -412,12 +413,12 @@ class PurePursuitGuidance:
         # A one-metre contact cannot be achieved if terminal guidance starts
         # only a few frames before fly-by. Begin terminal capture according to
         # the current closing rate so it can shed excess relative velocity.
-        terminal_range = float(np.clip(
+        terminal_range = float(clamp(
             25.0 + max(closing_speed, 0.0) * 0.55,
             35.0,
             85.0,
         ))
-        taper_range = float(np.clip(
+        taper_range = float(clamp(
             terminal_range + 18.0 + max(closing_speed, 0.0) * 0.35,
             terminal_range + 18.0,
             125.0,
@@ -479,21 +480,21 @@ class PurePursuitGuidance:
         )
 
         r_vec = t_pos - i_pos
-        rng = float(np.linalg.norm(r_vec))
+        rng = float(norm3(r_vec))
         if rng < 0.3:
             self.last_diagnostics["mode"] = "CONTACT"
             return GuidanceSetpoint()
         r_hat = r_vec / rng
         v_rel = t_vel - i_vel
-        signed_closing = float(-np.dot(r_hat, v_rel))
+        signed_closing = float(-dot3(r_hat, v_rel))
         closing_for_pn = max(signed_closing, 0.0)
-        omega_los = np.cross(r_vec, v_rel) / (rng * rng)
-        lambda_dot_vec = np.cross(omega_los, r_hat)
-        los_rate = float(np.linalg.norm(omega_los))
-        a_t_perp = a_est - float(np.dot(a_est, r_hat)) * r_hat
-        target_maneuver = float(np.linalg.norm(a_t_perp))
+        omega_los = cross3(r_vec, v_rel) / (rng * rng)
+        lambda_dot_vec = cross3(omega_los, r_hat)
+        los_rate = float(norm3(omega_los))
+        a_t_perp = a_est - float(dot3(a_est, r_hat)) * r_hat
+        target_maneuver = float(norm3(a_t_perp))
         track_confidence = self._confidence(target_track)
-        energy_fraction = float(np.clip(
+        energy_fraction = float(clamp(
             interceptor_state.get("energy_remaining_fraction", 1.0),
             0.0,
             1.0,
@@ -508,7 +509,7 @@ class PurePursuitGuidance:
             rng=rng,
             closing_speed=signed_closing,
             los_rate_rad_s=los_rate,
-            target_speed=float(np.linalg.norm(t_vel)),
+            target_speed=float(norm3(t_vel)),
             target_maneuver=target_maneuver,
             track_confidence=track_confidence,
             energy_fraction=energy_fraction,
@@ -522,14 +523,14 @@ class PurePursuitGuidance:
             track_confidence,
         )
         lead_vector = lead_point - i_pos
-        lead_range = float(np.linalg.norm(lead_vector))
+        lead_range = float(norm3(lead_vector))
         lead_hat = (
             lead_vector / lead_range
             if lead_range > 1e-6
             else r_hat
         )
-        lead_angle = math.degrees(math.acos(float(np.clip(
-            np.dot(r_hat, lead_hat),
+        lead_angle = math.degrees(math.acos(float(clamp(
+            dot3(r_hat, lead_hat),
             -1.0,
             1.0,
         ))))
@@ -541,7 +542,7 @@ class PurePursuitGuidance:
             * track_confidence
             * a_t_perp
         )
-        v_parallel = float(np.dot(i_vel, lead_hat))
+        v_parallel = float(dot3(i_vel, lead_hat))
         a_longitudinal = (
             longitudinal_gain * (command_speed - v_parallel) * lead_hat
         )
@@ -562,7 +563,7 @@ class PurePursuitGuidance:
         # a = N * ZEM / t_go^2, which *grows* as t_go shrinks. That is the
         # property needed to close the last metre.
         contact_error = max(rng - _CONTACT_RADIUS_M, 0.0)
-        terminal_progress = float(np.clip(
+        terminal_progress = float(clamp(
             (taper_range - rng) / max(taper_range - _CONTACT_RADIUS_M, 1.0),
             0.0,
             1.0,
@@ -575,14 +576,14 @@ class PurePursuitGuidance:
         if active_law == "zem":
             t_go = time_to_go(contact_error, signed_closing, command_speed)
             zem_vec = zero_effort_miss(r_vec, v_rel, a_est, t_go)
-            zem_magnitude = float(np.linalg.norm(zem_vec))
+            zem_magnitude = float(norm3(zem_vec))
             # The predicted miss is also the closing rate the law implies.
             desired_closing = contact_error / t_go
             a_terminal = _cap_accel(
                 a_est + _ZEM_GAIN * zem_vec / (t_go * t_go)
             )
         else:
-            desired_closing = float(np.clip(
+            desired_closing = float(clamp(
                 contact_error * 0.65,
                 0.35,
                 28.0,
@@ -663,7 +664,7 @@ class PurePursuitGuidance:
             dtype=float,
         )
         r_vec = t_pos - i_pos
-        rng = float(np.linalg.norm(r_vec))
+        rng = float(norm3(r_vec))
         if rng < 0.01:
             return 0.0
         command_speed = float(self.last_diagnostics.get(
@@ -681,11 +682,11 @@ class PurePursuitGuidance:
             self._confidence(target_track),
         )
         lead_vector = lead_point - i_pos
-        lead_range = float(np.linalg.norm(lead_vector))
+        lead_range = float(norm3(lead_vector))
         if lead_range < 0.01:
             return 0.0
-        cos_a = float(np.clip(
-            np.dot(r_vec / rng, lead_vector / lead_range),
+        cos_a = float(clamp(
+            dot3(r_vec / rng, lead_vector / lead_range),
             -1.0,
             1.0,
         ))
@@ -742,7 +743,7 @@ class PurePursuitGuidance:
         ))
         if diagnostic_speed <= 1.0:
             diagnostic_speed = self._design_speed_mps
-        intercept_speed = float(np.clip(
+        intercept_speed = float(clamp(
             diagnostic_speed,
             1.0,
             self._design_speed_mps,
@@ -776,9 +777,9 @@ class _LegacyGuidance:
     _R_SWITCH = 25.0   # m — hard switch into pure terminal LOS thrust
 
     def _intercept_time(self, r_vec: np.ndarray, t_vel: np.ndarray) -> float:
-        v_t_sq  = float(np.dot(t_vel, t_vel))
-        r_dot_v = float(np.dot(r_vec, t_vel))
-        r_sq    = float(np.dot(r_vec, r_vec))
+        v_t_sq  = float(dot3(t_vel, t_vel))
+        r_dot_v = float(dot3(r_vec, t_vel))
+        r_sq    = float(dot3(r_vec, r_vec))
 
         a = _V_INT ** 2 - v_t_sq
         b = -2.0 * r_dot_v
@@ -808,7 +809,7 @@ class _LegacyGuidance:
         t_vel = np.array(target_track.get("velocity", [0, 0, 0]), dtype=float)
 
         r_vec = t_pos - i_pos
-        rng   = float(np.linalg.norm(r_vec))
+        rng   = float(norm3(r_vec))
         if rng < 0.3:
             return GuidanceSetpoint()
         r_hat = r_vec / rng
@@ -826,10 +827,10 @@ class _LegacyGuidance:
         T     = self._intercept_time(r_vec, t_vel)
         p_int = t_pos + t_vel * T
         to_ip = p_int - i_pos
-        d_ip  = float(np.linalg.norm(to_ip))
+        d_ip  = float(norm3(to_ip))
         d_hat = to_ip / d_ip if d_ip > 0.1 else r_hat
 
-        v_para_s = float(np.dot(i_vel, d_hat))
+        v_para_s = float(dot3(i_vel, d_hat))
         v_perp   = i_vel - v_para_s * d_hat
 
         a_lat = -self._K_LAT * v_perp

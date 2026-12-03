@@ -181,13 +181,12 @@ class SITLBridge:
         return True
 
     def close(self):
-        """Disarm vehicle and close MAVLink connection."""
+        """Disarm if needed, close the connection, and reset all public state."""
         self._recv_running = False
         if self._recv_thread is not None:
             self._recv_thread.join(timeout=1.0)
-        if self._conn and self._connected:
+        if self._conn and self._armed:
             try:
-                # Disarm
                 self._conn.mav.command_long_send(
                     self._conn.target_system,
                     self._conn.target_component,
@@ -196,13 +195,18 @@ class SITLBridge:
                 )
             except Exception:
                 pass
+        if self._conn:
             try:
                 self._conn.close()
             except Exception:
                 pass
-        self._conn      = None
+        self._conn = None
         self._connected = False
+        self._guided = False
+        self._armed = False
         self._recv_thread = None
+        self._last_state_monotonic = None
+        self._last_receive_error = None
         print("[SITL] Bridge closed")
 
     # ── Setpoint streaming ────────────────────────────────────────────────────
@@ -235,7 +239,9 @@ class SITLBridge:
                 float(acc[0]), float(acc[1]), float(acc[2]),  # aN, aE, aD
                 yaw, 0.0,                                      # yaw, yaw_rate
             )
+            self._last_receive_error = None
         except Exception as exc:
+            self._last_receive_error = str(exc)
             print(f"[SITL] send_setpoint error: {exc}")
 
     # ── State access ──────────────────────────────────────────────────────────

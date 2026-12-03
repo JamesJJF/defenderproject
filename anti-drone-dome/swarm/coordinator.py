@@ -80,6 +80,13 @@ class SwarmCoordinator:
         self.link_timeout_s = float(link_timeout_s)
         self._offer_interval_s = 1.0 / rf_model.config.update_rate_hz
         self._links: dict[str, _InterceptorLinkState] = {}
+        # WTA is datalink-limited too: solving it at the 240 Hz physics rate
+        # repeats the same answer two dozen times before it can be transmitted.
+        self._last_assignment_at = float("-inf")
+        self._assignment_signature: tuple | None = None
+        self._cached_cost = None
+        self._cached_result = None
+        self.assignment_solves = 0
 
     def _link_state(self, interceptor_id: str) -> _InterceptorLinkState:
         state = self._links.get(interceptor_id)
@@ -106,12 +113,27 @@ class SwarmCoordinator:
     def plan(self, coordinator_state, interceptor_states, threat_tracks, t) -> SwarmPlan:
         coord_pos = np.asarray(coordinator_state["position"], dtype=float)
         active_ids = {threat["id"] for threat in threat_tracks}
-        threat_by_id = {threat["id"]: threat for threat in threat_tracks}
+        threat_index = {threat["id"]: idx for idx, threat in enumerate(threat_tracks)}
         interceptor_index = {i["id"]: idx for idx, i in enumerate(interceptor_states)}
 
-        cost, result = self._fresh_assignment(interceptor_states, threat_tracks)
+        signature = (
+            tuple(threat["id"] for threat in threat_tracks),
+            tuple(interceptor["id"] for interceptor in interceptor_states),
+        )
+        if (
+            signature != self._assignment_signature
+            or t < self._last_assignment_at
+            or t - self._last_assignment_at >= self._offer_interval_s
+        ):
+            self._cached_cost, self._cached_result = self._fresh_assignment(
+                interceptor_states, threat_tracks
+            )
+            self._assignment_signature = signature
+            self._last_assignment_at = t
+            self.assignment_solves += 1
+        cost, result = self._cached_cost, self._cached_result
         threat_ids = [threat["id"] for threat in threat_tracks]
-        # Proposed desired target per interceptor id, from the fresh assignment.
+        # Proposed desired target per interceptor id, from the cached assignment.
         proposed: dict[str, str | None] = {i["id"]: None for i in interceptor_states}
         for threat_idx, inter_idx in result.pairs.items():
             proposed[interceptor_states[inter_idx]["id"]] = threat_ids[threat_idx]
@@ -132,8 +154,8 @@ class SwarmCoordinator:
                     # Only switch if the new target beats the current by margin
                     # and the minimum dwell has elapsed.
                     ii = interceptor_index[iid]
-                    ci = threat_ids.index(current)
-                    ni = threat_ids.index(new_target)
+                    ci = threat_index[current]
+                    ni = threat_index[new_target]
                     cur_cost = cost[ii, ci]
                     new_cost = cost[ii, ni]
                     dwell_ok = (t - link_state.desired_since) >= self.min_dwell_s
