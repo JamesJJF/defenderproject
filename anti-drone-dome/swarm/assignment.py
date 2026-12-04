@@ -66,6 +66,41 @@ def build_cost_matrix(interceptor_states, threat_tracks, guidance):
     """Return an (n_interceptors x n_threats) cost matrix of intercept times."""
     n_i = len(interceptor_states)
     n_t = len(threat_tracks)
+    if n_i == 0 or n_t == 0:
+        return np.full((n_i, n_t), np.inf, dtype=float)
+    batch = getattr(guidance, "time_to_intercept_many", None)
+    if callable(batch):
+        # Match _pair_cost exactly: assignment uses current position and velocity,
+        # not the track's acceleration estimate or detection/confidence metadata.
+        batch_tracks = [
+            {
+                "detected": True,
+                "position_estimate": track["position_estimate"],
+                "velocity": track.get("velocity", (0.0, 0.0, 0.0)),
+            }
+            for track in threat_tracks
+        ]
+        intercept_times = np.asarray(batch(interceptor_states, batch_tracks))
+        interceptor_positions = np.asarray(
+            [state["position"] for state in interceptor_states], dtype=float
+        )
+        threat_positions = np.asarray(
+            [track["position_estimate"] for track in threat_tracks], dtype=float
+        )
+        geometric = np.linalg.norm(
+            threat_positions[None, :, :] - interceptor_positions[:, None, :],
+            axis=2,
+        ) / _V_DESIGN
+        cost = np.where(np.isfinite(intercept_times), intercept_times, geometric)
+        energy = np.asarray(
+            [
+                state.get("energy_remaining_fraction", 1.0)
+                for state in interceptor_states
+            ]
+        )
+        cost[energy < _ENERGY_FLOOR, :] = np.inf
+        return cost
+
     cost = np.full((n_i, n_t), np.inf, dtype=float)
     for i, interceptor in enumerate(interceptor_states):
         for j, threat in enumerate(threat_tracks):

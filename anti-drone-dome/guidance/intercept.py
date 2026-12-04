@@ -721,6 +721,96 @@ class PurePursuitGuidance:
         )
         return intercept_time
 
+    def time_to_intercept_many(self, interceptor_states, target_tracks) -> np.ndarray:
+        """Vectorized equivalent of ``time_to_intercept`` for a Cartesian matrix.
+
+        The quadratic roots, confidence-scaled acceleration cap and two lead
+        refinements intentionally match the scalar path. The returned shape is
+        ``(n_interceptors, n_threats)``; no guidance state is mutated.
+        """
+        n_i = len(interceptor_states)
+        n_t = len(target_tracks)
+        if n_i == 0 or n_t == 0:
+            return np.empty((n_i, n_t), dtype=float)
+
+        i_pos = np.asarray(
+            [state["position"] for state in interceptor_states], dtype=float
+        )[:, None, :]
+        t_pos = np.asarray(
+            [track["position_estimate"] for track in target_tracks], dtype=float
+        )[None, :, :]
+        t_vel = np.asarray(
+            [track.get("velocity", (0.0, 0.0, 0.0)) for track in target_tracks],
+            dtype=float,
+        )[None, :, :]
+        t_acc = np.asarray(
+            [track.get("acceleration", (0.0, 0.0, 0.0)) for track in target_tracks],
+            dtype=float,
+        )[None, :, :]
+        detected = np.asarray(
+            [bool(track.get("detected")) for track in target_tracks], dtype=bool
+        )
+        command_speed = float(self.last_diagnostics.get(
+            "command_speed_mps",
+            self._design_speed_mps,
+        ))
+        if command_speed <= 1.0:
+            command_speed = self._design_speed_mps
+
+        relative_position = t_pos - i_pos
+        a = np.sum(t_vel * t_vel, axis=2) - command_speed**2
+        b = 2.0 * np.sum(relative_position * t_vel, axis=2)
+        c = np.sum(relative_position * relative_position, axis=2)
+
+        roots = np.full((n_i, n_t), np.inf)
+        linear = np.abs(a) < 1e-9
+        has_linear_root = linear & (np.abs(b) > 1e-9)
+        roots[has_linear_root] = -c[has_linear_root] / b[has_linear_root]
+
+        quadratic = ~linear
+        discriminant = b * b - 4.0 * a * c
+        has_quadratic_roots = quadratic & (discriminant >= 0.0)
+        if np.any(has_quadratic_roots):
+            root = np.sqrt(discriminant[has_quadratic_roots])
+            a_quad = np.broadcast_to(a, roots.shape)[has_quadratic_roots]
+            b_quad = b[has_quadratic_roots]
+            root_one = (-b_quad - root) / (2.0 * a_quad)
+            root_two = (-b_quad + root) / (2.0 * a_quad)
+            positive = np.full((root_one.size, 2), np.inf)
+            positive[root_one > 0.0, 0] = root_one[root_one > 0.0]
+            positive[root_two > 0.0, 1] = root_two[root_two > 0.0]
+            roots[has_quadratic_roots] = positive.min(axis=1)
+
+        intercept_time = np.where(
+            np.isfinite(roots) & (roots > 0.0),
+            roots,
+            np.linalg.norm(relative_position, axis=2) / max(command_speed, 1.0),
+        )
+        intercept_time = np.clip(intercept_time, 0.0, 20.0)
+
+        acceleration = t_acc.copy()
+        acceleration_norm = np.linalg.norm(acceleration, axis=2)
+        excessive = acceleration_norm > 20.0
+        acceleration[excessive] *= (20.0 / acceleration_norm[excessive])[:, None]
+        confidence = np.asarray([self._confidence(track) for track in target_tracks])
+        acceleration *= confidence[None, :, None]
+
+        for _ in range(2):
+            maneuver_horizon = np.minimum(intercept_time, 1.5)
+            lead_point = (
+                t_pos
+                + t_vel * intercept_time[:, :, None]
+                + 0.5 * acceleration * maneuver_horizon[:, :, None] ** 2
+            )
+            intercept_time = np.clip(
+                np.linalg.norm(lead_point - i_pos, axis=2) / max(command_speed, 1.0),
+                0.0,
+                20.0,
+            )
+
+        intercept_time[:, ~detected] = np.inf
+        return intercept_time
+
     def predicted_intercept_point(
         self,
         interceptor_state: dict,
