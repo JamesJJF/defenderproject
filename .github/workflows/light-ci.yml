@@ -1,0 +1,17 @@
+name: Light CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check:
+    name: basic checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: List files
+        run: find . -type f -name "*.html" -o -name "*.js" -o -name "*.md" | head -50
+      - name: Optional HTML hint
+        run: echo "Add htmlhint/eslint later if needed"
