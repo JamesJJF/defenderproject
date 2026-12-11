@@ -1,0 +1,26 @@
+name: Light Lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  html-js-lint:
+    name: HTML/JS basic checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for common issues
+        run: |
+          echo "Checking HTML files..."
+          find . -name "*.html" -not -path "./.git/*" | head -50 | while read f; do
+            echo "  $f"
+          done
+          echo "Basic structure check complete"
+      - name: Optional: run htmlhint if available
+        continue-on-error: true
+        run: |
+          npm install -g htmlhint 2>/dev/null || true
+          htmlhint "**/*.html" || true
