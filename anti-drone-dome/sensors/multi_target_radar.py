@@ -171,7 +171,7 @@ class MultiTargetRadar:
     def _track_output(self, track_id: str, state: dict, *, coasted: bool) -> dict:
         tracker = state["tracker"]
         return {
-            "detected": True,
+            "detected": not coasted,
             "source": "RADAR",
             "id": track_id,
             "type": state["type"],
@@ -183,7 +183,8 @@ class MultiTargetRadar:
             "confidence": min(1.0, state["hits"] / 15.0),
             "locked": state["locked"],
             "coasted": coasted,
-            "measurement_time_s": self._measurement_time_s(),
+            # Coasting reuses the last real measurement, never a fresh timestamp.
+            "measurement_time_s": state["previous_time_s"],
         }
 
     def _associate(self, measurements: list[dict]) -> tuple[dict[int, str], set[str]]:
