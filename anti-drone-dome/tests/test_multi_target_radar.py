@@ -56,7 +56,11 @@ def test_locked_track_coasts_then_expires():
         tracks = radar.scan_many([inside])
     assert tracks[0]["locked"]
     outside = _target("a", (100.0, 0.0, 5.0))
-    assert radar.scan_many([outside])[0]["coasted"]
+    coasted = radar.scan_many([outside])[0]
+    assert coasted["coasted"]
+    assert not coasted["detected"]
+    assert coasted["measurement_time_s"] == 14 * radar._dt
+    assert coasted["measurement_time_s"] != radar._measurement_time_s()
     for _ in range(31):
         tracks = radar.scan_many([outside])
     assert tracks == []
