@@ -19,12 +19,8 @@ _MAX_TARGETS = 64
 _MAX_COAST_MISSES = 30
 
 
-def _minimum_cost_assignment(cost: list[list[float]]) -> list[tuple[int, int]]:
-    """Hungarian/Jonker-Volgenant assignment with rectangular support.
-
-    Costs must be finite. Empty matrices and either orientation are accepted.
-    The implementation is deterministic and does not require SciPy at runtime.
-    """
+def _minimum_cost_assignment_scalar(cost: list[list[float]]) -> list[tuple[int, int]]:
+    """Portable scalar fallback for environments without SciPy."""
     if not cost or not cost[0]:
         return []
     rows = len(cost)
@@ -78,6 +74,23 @@ def _minimum_cost_assignment(cost: list[list[float]]) -> list[tuple[int, int]]:
     if transposed:
         return sorted((col, row) for row, col in assignment)
     return sorted(assignment)
+
+
+def _minimum_cost_assignment(cost: list[list[float]]) -> list[tuple[int, int]]:
+    """Return an exact minimum-cost assignment with rectangular support."""
+    if not cost or not cost[0]:
+        return []
+    matrix = np.asarray(cost, dtype=float)
+    if matrix.ndim != 2 or any(len(row) != matrix.shape[1] for row in cost):
+        raise ValueError("assignment cost must be a rectangular matrix")
+    if not np.all(np.isfinite(matrix)):
+        raise ValueError("assignment costs must be finite")
+    try:
+        from scipy.optimize import linear_sum_assignment
+    except ImportError:
+        return _minimum_cost_assignment_scalar(cost)
+    rows, columns = linear_sum_assignment(matrix)
+    return sorted((int(row), int(column)) for row, column in zip(rows, columns))
 
 
 class MultiTargetRadar:
@@ -195,25 +208,33 @@ class MultiTargetRadar:
         """
         track_ids = sorted(self._tracks)
         ungated = 1e12
-        cost: list[list[float]] = []
-        for measurement in measurements:
-            row = []
-            for track_id in track_ids:
-                tracker = self._tracks[track_id]["tracker"]
-                distance = float(np.linalg.norm(tracker.pos - measurement["position"]))
-                gate = max(1.0, 4.0 * float(np.sqrt(tracker.position_variance_m2)))
-                if np.isfinite(distance) and distance <= gate:
-                    innovation_variance = max(
-                        tracker.position_variance_m2 + self._noise_std**2,
-                        1e-12,
-                    )
-                    row.append(distance + float(np.log(innovation_variance)))
-                else:
-                    row.append(ungated)
-            cost.append(row)
+        if not track_ids or not measurements:
+            return {}, set()
+        track_positions = np.asarray([
+            self._tracks[track_id]["tracker"].pos for track_id in track_ids
+        ])
+        variances = np.asarray([
+            self._tracks[track_id]["tracker"].position_variance_m2
+            for track_id in track_ids
+        ])
+        measurement_positions = np.asarray([
+            measurement["position"] for measurement in measurements
+        ])
+        distances = np.linalg.norm(
+            measurement_positions[:, np.newaxis, :] - track_positions[np.newaxis, :, :],
+            axis=2,
+        )
+        gates = np.maximum(1.0, 4.0 * np.sqrt(variances))
+        innovation_variances = np.maximum(variances + self._noise_std**2, 1e-12)
+        gated = np.isfinite(distances) & (distances <= gates[np.newaxis, :])
+        cost = np.where(
+            gated,
+            distances + np.log(innovation_variances)[np.newaxis, :],
+            ungated,
+        )
 
         assignments: dict[int, str] = {}
-        for index, column in _minimum_cost_assignment(cost):
+        for index, column in _minimum_cost_assignment(cost.tolist()):
             if cost[index][column] < ungated:
                 assignments[index] = track_ids[column]
         return assignments, set(assignments.values())
