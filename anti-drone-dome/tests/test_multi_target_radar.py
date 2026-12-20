@@ -7,7 +7,7 @@ import numpy as np
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from sensors.multi_target_radar import MultiTargetRadar, _minimum_cost_assignment
+from sensors.multi_target_radar import MultiTargetRadar, _minimum_cost_assignment, _minimum_cost_assignment_scalar
 
 
 def _target(identifier, position, *, threat_level="MEDIUM"):
@@ -156,6 +156,48 @@ def test_assignment_handles_rectangular_and_empty_matrices():
     assert len(tall) == 2
     assert _minimum_cost_assignment([]) == []
     assert _minimum_cost_assignment([[]]) == []
+
+
+def test_vectorized_assignment_matches_exhaustive_optimum():
+    from itertools import permutations
+
+    matrices = [
+        [[0, 1, 2], [2, 0, 1], [1, 2, 0]],
+        [[4, 2, 2, 1], [2, 4, 1, 2], [2, 1, 4, 2]],
+        [[1, 2], [3, 4], [5, 6], [7, 8]],
+        [[1, 2, 3, 4], [4, 3, 2, 1]],
+    ]
+    for matrix in matrices:
+        rows, cols = len(matrix), len(matrix[0])
+        assignment = _minimum_cost_assignment(matrix)
+        actual = sum(matrix[row][column] for row, column in assignment)
+        if rows <= cols:
+            expected = min(
+                sum(matrix[row][choice[row]] for row in range(rows))
+                for choice in permutations(range(cols), rows)
+            )
+        else:
+            expected = min(
+                sum(matrix[choice[column]][column] for column in range(cols))
+                for choice in permutations(range(rows), cols)
+            )
+        scalar_assignment = _minimum_cost_assignment_scalar(matrix)
+        scalar_actual = sum(matrix[row][column] for row, column in scalar_assignment)
+        assert actual == expected
+        assert scalar_actual == expected
+        assert len({row for row, _ in assignment}) == len(assignment)
+        assert len({column for _, column in assignment}) == len(assignment)
+        assert len({row for row, _ in scalar_assignment}) == len(scalar_assignment)
+        assert len({column for _, column in scalar_assignment}) == len(scalar_assignment)
+
+
+def test_assignment_rejects_nonfinite_and_ragged_costs():
+    import pytest
+
+    with pytest.raises(ValueError):
+        _minimum_cost_assignment([[1.0, float("nan")]])
+    with pytest.raises(ValueError):
+        _minimum_cost_assignment([[1.0, 2.0], [3.0]])
 
 
 def test_uncertain_track_cannot_steal_a_measurement():
