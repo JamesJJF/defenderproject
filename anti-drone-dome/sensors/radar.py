@@ -498,13 +498,14 @@ class MultiTargetRadar:
         )
         projected["velocity"] = tuple(velocity + acceleration * age)
         projected["track_age_s"] = float(track.get("track_age_s", 0.0)) + age
+        projected["previous_time_s"] = float(track.get("measurement_time_s", previous_time))
         projected["projected_to_time_s"] = float(timestamp_s)
         return projected
 
     @staticmethod
     def _public(track: dict) -> dict:
         public = dict(track)
-        public["detected"] = True
+        public["detected"] = not public.get("coasted", False)
         public["position_estimate"] = tuple(
             float(v) for v in public["position_estimate"]
         )
