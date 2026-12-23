@@ -72,8 +72,13 @@ def test_missing_measurements_coast_then_expire():
     radar.scan_many([_target("thr-a", (100.0, 0.0, 20.0))], timestamp_s=0.0)
     coasted = radar.scan_many([], timestamp_s=0.05)
     assert len(coasted) == 1 and coasted[0]["coasted"]
+    assert not coasted[0]["detected"]
+    assert coasted[0]["previous_time_s"] == 0.0
     assert coasted[0]["track_age_s"] >= 0.05
-    assert len(radar.scan_many([], timestamp_s=0.10)) == 1
+    second_coast = radar.scan_many([], timestamp_s=0.10)
+    assert len(second_coast) == 1
+    assert not second_coast[0]["detected"]
+    assert second_coast[0]["previous_time_s"] == 0.0
     assert radar.scan_many([], timestamp_s=0.15) == []
 
 
