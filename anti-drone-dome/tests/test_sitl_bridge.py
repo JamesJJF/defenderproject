@@ -1,3 +1,5 @@
+import time
+
 from comms.sitl_bridge import SITLBridge
 from guidance.setpoint import GuidanceSetpoint
 
@@ -52,7 +54,9 @@ def test_send_errors_are_reported_and_cleared_after_recovery():
     bridge = SITLBridge()
     conn = FakeConnection()
     bridge._conn = conn
+    bridge._connected = True
     bridge._guided = True
+    bridge._last_state_monotonic = time.monotonic()
     conn.mav.fail = True
     setpoint = GuidanceSetpoint(accel=(1.0, 2.0, 3.0))
 
