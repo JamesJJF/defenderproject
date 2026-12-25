@@ -86,6 +86,7 @@ class SITLBridge:
     HEARTBEAT_TIMEOUT = 30.0   # s — abort if no heartbeat within this
     ARM_TIMEOUT       = 10.0   # s
     MODE_TIMEOUT      =  5.0   # s
+    STATE_TIMEOUT_S   =  1.0   # s — maximum LOCAL_POSITION_NED age for control
 
     def __init__(self, addr: str = "127.0.0.1", port: int = 14560):
         self._addr = addr
@@ -218,7 +219,7 @@ class SITLBridge:
         so they pass through to the MAVLink message fields without conversion.
         None fields get their IGNORE bits set in type_mask.
         """
-        if self._conn is None or not self._guided:
+        if self._conn is None or not self._guided or not self.is_fresh():
             return
 
         mask  = _build_type_mask(sp)
@@ -255,6 +256,12 @@ class SITLBridge:
         _, _, z = self._pos_enu          # ENU z = altitude
         return z >= (config.PAD_ALTITUDE_M - config.TAKEOFF_TOL_M)
 
+    def is_fresh(self) -> bool:
+        """True only while connected with a recent LOCAL_POSITION_NED sample."""
+        if not self._connected or self._last_state_monotonic is None:
+            return False
+        return (time.monotonic() - self._last_state_monotonic) <= self.STATE_TIMEOUT_S
+
     def health(self) -> dict:
         age_s = None
         if self._last_state_monotonic is not None:
@@ -264,6 +271,8 @@ class SITLBridge:
             "guided": self._guided,
             "armed": self._armed,
             "state_age_s": age_s,
+            "fresh": self.is_fresh(),
+            "state_timeout_s": self.STATE_TIMEOUT_S,
             "last_receive_error": self._last_receive_error,
         }
 
@@ -324,7 +333,9 @@ class SITLBridge:
                     self._vel_enu = vel_enu
                     self._last_state_monotonic = time.monotonic()
                     self._last_receive_error = None
-            except (OSError, AttributeError) as exc:
+                    self._connected = True
+            except Exception as exc:
+                self._connected = False
                 self._last_receive_error = str(exc)
                 if self._recv_running:
                     print(f"[SITL] receive error: {exc}")

@@ -1075,6 +1075,10 @@ def _run_one_mission(
                 if dash_ctrl.get("actuator_failure"):
                     pass
                 elif USE_SITL and sitl_bridge is not None:
+                    # Never compute or transmit control on stale SITL evidence.
+                    if not sitl_bridge.is_fresh():
+                        mission_result = "ABORTED"
+                        break
                     # Send setpoint to ArduPilot at 20 Hz; sync PyBullet body
                     # every step so position/velocity reads stay accurate.
                     if step % _SITL_SEND_INTERVAL == 0:
