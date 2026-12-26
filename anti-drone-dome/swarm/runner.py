@@ -178,6 +178,7 @@ def run_scenario(
     retasking_events = 0
     t = 0.0
     steps = int(round(max_time_s / _DT))
+    plan = None
 
     for _ in range(steps):
         active_threats = [th for th in threats if th.status == "ACTIVE"]
@@ -318,7 +319,7 @@ def run_scenario(
         leaked=leaked,
         interceptors_expended=sum(1 for it in interceptors if it.expended),
         retasking_events=retasking_events,
-        link_health=coordinator._link_health(plan.orders) if steps else {},
+        link_health=coordinator._link_health(plan.orders) if plan is not None else {},
         threat_outcomes=outcomes,
     )
 
