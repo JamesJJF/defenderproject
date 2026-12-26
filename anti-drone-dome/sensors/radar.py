@@ -641,7 +641,10 @@ class MultiTargetRadar:
                 raise ValueError("target rcs must be finite and positive")
             channel = self._channel(str(target["id"]))
             result = channel.scan(tuple(position), target_rcs=rcs)
-            if not result.get("detected"):
+            # A held dwell frame repeats an earlier observation, not a new
+            # measurement. Let the associated track coast instead of stamping
+            # it with the current time and applying a duplicate update.
+            if result.get("held_for_dwell") or not result.get("detected"):
                 continue
             result = dict(result)
             latency_s = channel._latency_steps * self.dt
