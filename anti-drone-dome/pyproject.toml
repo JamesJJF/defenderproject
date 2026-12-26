@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Project LARP - layered counter-UAS simulation, sensing, and command platform"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
-license = { text = "Proprietary" }
+license = "LicenseRef-Proprietary"
 
 # Core runtime: the set actually required to run the simulator and the full
 # test suite. Deliberately narrow - the ML and vision stacks below are NOT
