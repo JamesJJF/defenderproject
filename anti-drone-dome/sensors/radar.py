@@ -230,6 +230,8 @@ class RadarNode:
         """Return (in_beam, range_m, elevation_rad, bearing_deg)."""
         delta = t - self.station_pos
         rng   = float(np.linalg.norm(delta))
+        if delta.shape != (3,) or not np.all(np.isfinite(delta)):
+            return False, rng, 0.0, 0.0
         if rng < 0.1 or rng > self.max_range:
             return False, rng, 0.0, 0.0
 
@@ -352,24 +354,20 @@ class RadarNode:
         return delayed
 
     def _scan_now(self, true_pos: tuple, target_rcs: float = 0.05) -> dict:
-        """
-        target_rcs : radar cross-section of the target (m²).
-          Shahed-136  ≈ 0.05  (composite body, some metal engine)
-          Consumer quad ≈ 0.003  (small plastic frame)
-          FPV attack   ≈ 0.001  (carbon fibre, near-zero metal)
-        Detection probability scales as sqrt(rcs / rcs_ref) — Swerling-I model
-        where SNR ∝ RCS and P_d ∝ SNR^0.5 in the detection threshold regime.
-        """
-        """
-        One radar frame.
+        """Run one radar frame using range/RCS-driven detection physics.
 
-        SEARCHING mode: probabilistic Swerling-I detection + Doppler gate.
-        LOCKED mode   : once hits >= 15, skip probabilistic gate — just update
-                        Kalman every frame (like a real tracker in lock).
-                        Loses lock after 30 consecutive beam misses.
+        ``target_rcs`` is radar cross-section in m². Detection probability is
+        computed from SNR, false-alarm probability, pulse integration, and the
+        configured Swerling model; it is not a square-root RCS approximation.
+
+        SEARCHING mode uses probabilistic acquisition and a Doppler gate.
+        LOCKED mode updates the Kalman filter every in-beam frame and loses
+        lock after 30 consecutive beam misses.
         """
         self._seq += 1
         t = np.array(true_pos, dtype=float)
+        if not math.isfinite(target_rcs) or target_rcs <= 0.0:
+            return {"detected": False, "seq": self._seq}
 
         in_beam, rng, elev, bearing_deg = self._in_beam(t)
 
@@ -629,15 +627,20 @@ class MultiTargetRadar:
         if timestamp_s is None:
             self._time_s += self.dt
         else:
+            if not math.isfinite(float(timestamp_s)):
+                raise ValueError("timestamp_s must be finite")
             self._time_s = float(timestamp_s)
         now = self._time_s
         detections = []
         for target in targets:
+            position = np.asarray(target["position"], dtype=float)
+            if position.shape != (3,) or not np.all(np.isfinite(position)):
+                raise ValueError("target position must contain three finite values")
+            rcs = float(target.get("rcs", 0.05))
+            if not math.isfinite(rcs) or rcs <= 0.0:
+                raise ValueError("target rcs must be finite and positive")
             channel = self._channel(str(target["id"]))
-            result = channel.scan(
-                tuple(target["position"]),
-                target_rcs=float(target.get("rcs", 0.05)),
-            )
+            result = channel.scan(tuple(position), target_rcs=rcs)
             if not result.get("detected"):
                 continue
             result = dict(result)

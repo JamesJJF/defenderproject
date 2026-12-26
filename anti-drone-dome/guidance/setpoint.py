@@ -40,6 +40,19 @@ class GuidanceSetpoint:
     yaw:      Optional[float]     = None   # rad, NED  (0 = north, CW positive)
     yaw_rate: Optional[float]     = None   # rad/s
 
+    def __post_init__(self):
+        """Reject malformed or non-finite commands at the control boundary."""
+        for name in ("position", "velocity", "accel"):
+            value = getattr(self, name)
+            if value is None:
+                continue
+            if len(value) != 3 or any(not math.isfinite(float(v)) for v in value):
+                raise ValueError(f"{name} must contain three finite values")
+        for name in ("yaw", "yaw_rate"):
+            value = getattr(self, name)
+            if value is not None and not math.isfinite(float(value)):
+                raise ValueError(f"{name} must be finite")
+
     @property
     def is_empty(self) -> bool:
         """True when nothing is commanded — the caller should choose a fallback
