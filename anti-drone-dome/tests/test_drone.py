@@ -61,6 +61,13 @@ def run_tests():
 
     pybullet.disconnect(client)
     _print_results(results)
+    return results
+
+
+def test_drone_hover_navigation_and_state():
+    results = run_tests()
+    assert results
+    assert all(item[1] for item in results), results
 
 
 def _print_results(results):
