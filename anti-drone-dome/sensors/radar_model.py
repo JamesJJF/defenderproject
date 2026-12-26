@@ -175,6 +175,8 @@ def probability_of_detection(
     out = 0.5 * (low + high)
     out = np.where(values <= snr_at_lo, lo_pd, out)
     out = np.where(values >= snr_at_hi, hi_pd, out)
+    # NaN is not a weak signal; it is invalid input and must fail closed.
+    out = np.where(np.isnan(values), 0.0, out)
     return float(out[0]) if scalar else out
 
 
@@ -275,7 +277,13 @@ class RadarDetectionModel:
         self.max_range_m = float(max_range_m)
 
     def p_detect(self, range_m: float, rcs_m2: float) -> float:
-        if range_m > self.max_range_m:
+        if (
+            not math.isfinite(range_m)
+            or not math.isfinite(rcs_m2)
+            or range_m < 0.0
+            or rcs_m2 <= 0.0
+            or range_m > self.max_range_m
+        ):
             return 0.0
         return float(self.budget.probability_of_detection(range_m, rcs_m2))
 

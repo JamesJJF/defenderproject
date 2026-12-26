@@ -181,6 +181,14 @@ class TrackFusion:
             confidence *= 1.0 - weight
         confidence = 1.0 - confidence
         best = max(candidates, key=lambda candidate: candidate[2])[1]
+        measurement_time_s = min(
+            float(track.get("measurement_time_s", track.get("timestamp", timestamp)))
+            for _, track, _ in candidates
+        )
+        track_age_s = max(
+            float(track.get("track_age_s", 0.0))
+            for _, track, _ in candidates
+        )
         return {
             "detected": True,
             "source": sources,
@@ -192,8 +200,9 @@ class TrackFusion:
             "bearing_deg": best.get("bearing_deg"),
             "elevation_deg": best.get("elevation_deg"),
             "timestamp": float(timestamp),
-            "measurement_time_s": float(timestamp),
-            "track_age_s": 0.0,
+            "measurement_time_s": measurement_time_s,
+            "track_age_s": track_age_s,
+            "projected_to_time_s": float(timestamp),
             "innovation_m": innovation,
             "rejected_sources": rejected_sources,
             "position_variance_m2": sum(
