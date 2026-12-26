@@ -1,17 +1,23 @@
 """MAVLink UDP data link: broadcast track data and receive it back."""
 
+import math
 import socket
 import time
 from pymavlink import mavutil
 
 _BASE_LAT = 430000000   # 43.0000 degrees * 1e7
 _BASE_LON = -790000000  # -79.0000 degrees * 1e7
-_METERS_TO_DEGREES = 0.00001  # 1m = 0.00001 degrees
+_METERS_PER_DEG = 111111.0
+
+
+def _longitude_meters_per_degree():
+    """East-west metres per degree at the reference latitude."""
+    return _METERS_PER_DEG * math.cos(math.radians(_BASE_LAT / 1e7))
 
 
 def _pos_to_mavlink(x, y, z):
-    lat = int(_BASE_LAT + y * _METERS_TO_DEGREES * 1e7)
-    lon = int(_BASE_LON + x * _METERS_TO_DEGREES * 1e7)
+    lat = int(_BASE_LAT + y / _METERS_PER_DEG * 1e7)
+    lon = int(_BASE_LON + x / _longitude_meters_per_degree() * 1e7)
     alt = int(z * 1000)  # mm
     return lat, lon, alt
 
@@ -25,6 +31,7 @@ class DataLink:
         self._last_track = None
         self._sock = None
         self._last_send_error_log = 0.0
+        self._last_send_log = 0.0
         self._setup(port)
 
     def _setup(self, port: int):
@@ -71,10 +78,13 @@ class DataLink:
                 65535,
             )
             self._seq += 1
-            print(f"DATALINK: Broadcasting track — pos ({pos[0]:.1f}, {pos[1]:.1f}, {pos[2]:.1f}) "
-                  f"vel ({vel[0] if len(vel) > 0 else 0:.1f}, "
-                  f"{vel[1] if len(vel) > 1 else 0:.1f}, "
-                  f"{vel[2] if len(vel) > 2 else 0:.1f}) seq={self._seq}")
+            now = time.time()
+            if now - self._last_send_log > 5.0:
+                print(f"DATALINK: Broadcasting track — pos ({pos[0]:.1f}, {pos[1]:.1f}, {pos[2]:.1f}) "
+                      f"vel ({vel[0] if len(vel) > 0 else 0:.1f}, "
+                      f"{vel[1] if len(vel) > 1 else 0:.1f}, "
+                      f"{vel[2] if len(vel) > 2 else 0:.1f}) seq={self._seq}")
+                self._last_send_log = now
         except Exception as e:
             # Rate-limited: a fully silent failure here previously made the
             # datalink look frozen instead of erroring, since every
@@ -94,8 +104,8 @@ class DataLink:
             lat = msg.lat / 1e7
             lon = msg.lon / 1e7
             alt = msg.alt / 1000.0
-            x = (lon - _BASE_LON / 1e7) / _METERS_TO_DEGREES
-            y = (lat - _BASE_LAT / 1e7) / _METERS_TO_DEGREES
+            x = (lon - _BASE_LON / 1e7) * _longitude_meters_per_degree()
+            y = (lat - _BASE_LAT / 1e7) * _METERS_PER_DEG
             z = alt
             vx = msg.vx / 100.0
             vy = msg.vy / 100.0
