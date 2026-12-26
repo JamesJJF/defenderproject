@@ -57,6 +57,13 @@ def run_tests():
     broadcaster.close()
     receiver.close()
     _print_results(results)
+    return results
+
+
+def test_datalink_initialization_send_and_malformed_data():
+    results = run_tests()
+    assert results
+    assert all(item[1] for item in results), results
 
 
 def _print_results(results):

@@ -124,6 +124,13 @@ def run_tests():
         detail = item[2] if len(item) > 2 else ""
         status = "PASS" if passed else "FAIL"
         print(f"  [{status}] {name}" + (f" ({detail})" if detail else ""))
+    return results
+
+
+def test_guidance_setpoint_contract():
+    results = run_tests()
+    assert results
+    assert all(item[1] for item in results), results
 
 
 if __name__ == "__main__":
