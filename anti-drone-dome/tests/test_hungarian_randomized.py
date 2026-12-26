@@ -48,3 +48,22 @@ def test_hungarian_all_infeasible_returns_empty_assignment():
     assert result.pairs == {}
     assert result.leakers == [0, 1]
     assert result.reserves == [0, 1, 2]
+
+
+def test_numpy_fallback_matches_exhaustive_rectangular_solver(monkeypatch):
+    monkeypatch.setattr("swarm.assignment.linear_sum_assignment", None)
+    rng = np.random.default_rng(20261226)
+    for rows in range(1, 4):
+        for cols in range(1, 4):
+            for _ in range(10):
+                cost = rng.integers(0, 30, size=(rows, cols)).astype(float)
+                cost[rng.random((rows, cols)) < 0.2] = np.inf
+                expected_count, expected_cost = brute_force(cost)
+                result = hungarian_assignment(cost)
+                assert len(result.pairs) == expected_count, (cost, result)
+                actual = sum(
+                    cost[interceptor, threat]
+                    for threat, interceptor in result.pairs.items()
+                )
+                assert actual == pytest.approx(expected_cost), cost
+                assert len(set(result.pairs.values())) == len(result.pairs)

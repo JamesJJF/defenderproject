@@ -13,6 +13,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
+try:
+    from scipy.optimize import linear_sum_assignment
+except ImportError:  # Preserve the exact NumPy fallback.
+    linear_sum_assignment = None
+
 _V_DESIGN = 65.0            # m/s design intercept speed (matches guidance._V_INT)
 _ENERGY_FLOOR = 0.05        # interceptors below this energy fraction are infeasible
 _PRIORITY_REF_M = 300.0     # proximity-urgency reference distance to protected asset
@@ -144,7 +149,7 @@ def greedy_priority_assignment(cost, priorities, threat_ids=None, interceptor_id
 
 
 def hungarian_assignment(cost):
-    """Minimum-total-cost assignment via Kuhn-Munkres (numpy-only, no scipy).
+    """Minimum-total-cost assignment using SciPy or exact NumPy fallback.
 
     Cost-optimal but priority-blind; offered as an alternative to the greedy
     policy for balanced counts. Non-finite costs are treated as unpickable.
@@ -162,48 +167,48 @@ def hungarian_assignment(cost):
     real = np.where(np.isfinite(cost), cost, big)
     padded[:n_i, :n_t] = real
 
-    # Kuhn-Munkres on `padded`.
-    u = np.zeros(n + 1)
-    v = np.zeros(n + 1)
-    p = np.zeros(n + 1, dtype=int)
-    way = np.zeros(n + 1, dtype=int)
-    for i in range(1, n + 1):
-        p[0] = i
-        j0 = 0
-        minv = np.full(n + 1, np.inf)
-        used = np.zeros(n + 1, dtype=bool)
-        while True:
-            used[j0] = True
-            i0 = p[j0]
-            # Vectorized equivalent of the per-column scan. Strict comparisons
-            # and first-minimum tie-breaking remain identical to the original
-            # loops, while np.add.at preserves duplicate potentials.
-            cur = padded[i0 - 1, :] - u[i0] - v[1:]
-            cur[used[1:]] = np.inf
-            improve = cur < minv[1:]
-            way[1:][improve] = j0
-            minv[1:] = np.minimum(minv[1:], cur)
-            remaining = minv[1:].copy()
-            remaining[used[1:]] = np.inf
-            delta = float(remaining.min())
-            j1 = int(np.argmin(remaining) + 1)
-            np.add.at(u, p[used], delta)
-            v[used] -= delta
-            minv[~used] -= delta
-            j0 = j1
-            if p[j0] == 0:
-                break
-        while j0:
-            j1 = way[j0]
-            p[j0] = p[j1]
-            j0 = j1
+    if linear_sum_assignment is not None:
+        rows, columns = linear_sum_assignment(padded)
+        solution = [(int(row), int(column)) for row, column in zip(rows, columns)]
+    else:
+        # Kuhn-Munkres on `padded`.
+        u = np.zeros(n + 1)
+        v = np.zeros(n + 1)
+        p = np.zeros(n + 1, dtype=int)
+        way = np.zeros(n + 1, dtype=int)
+        for i in range(1, n + 1):
+            p[0] = i
+            j0 = 0
+            minv = np.full(n + 1, np.inf)
+            used = np.zeros(n + 1, dtype=bool)
+            while True:
+                used[j0] = True
+                i0 = p[j0]
+                cur = padded[i0 - 1, :] - u[i0] - v[1:]
+                cur[used[1:]] = np.inf
+                improve = cur < minv[1:]
+                way[1:][improve] = j0
+                minv[1:] = np.minimum(minv[1:], cur)
+                remaining = minv[1:].copy()
+                remaining[used[1:]] = np.inf
+                delta = float(remaining.min())
+                j1 = int(np.argmin(remaining) + 1)
+                np.add.at(u, p[used], delta)
+                v[used] -= delta
+                minv[~used] -= delta
+                j0 = j1
+                if p[j0] == 0:
+                    break
+            while j0:
+                j1 = way[j0]
+                p[j0] = p[j1]
+                j0 = j1
+        solution = [(int(p[j]) - 1, j - 1) for j in range(1, n + 1)]
 
     pairs: dict = {}
     used_i: set = set()
-    for j in range(1, n + 1):
-        i = p[j] - 1
-        col = j - 1
-        if i < n_i and col < n_t and np.isfinite(cost[i, col]):
+    for i, col in solution:
+        if 0 <= i < n_i and 0 <= col < n_t and np.isfinite(cost[i, col]):
             pairs[col] = i
             used_i.add(i)
     leakers = [j for j in range(n_t) if j not in pairs]
