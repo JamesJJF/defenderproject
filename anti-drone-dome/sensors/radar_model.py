@@ -114,6 +114,37 @@ def required_snr_db(
     return 10.0 * math.log10(c_linear * x_inf / n)
 
 
+def _required_snr_db_array(pd, pfa, n_pulses, swerling):
+    """Vector-valued Shnidman SNR with the scalar function's exact semantics."""
+    pd = np.clip(pd, *SHNIDMAN_VALID["pd"])
+    pfa = float(np.clip(pfa, *SHNIDMAN_VALID["pfa"]))
+    n = int(np.clip(n_pulses, *SHNIDMAN_VALID["n_pulses"]))
+
+    alpha = 0.0 if n < 40 else 0.25 / n
+    # math.copysign(1.0, pd - 0.5) is +1 when pd is exactly 0.5.
+    sign = np.where(pd < 0.5, -1.0, 1.0)
+    eta = (
+        np.sqrt(-0.8 * np.log(4.0 * pfa * (1.0 - pfa)))
+        + sign * np.sqrt(-0.8 * np.log(4.0 * pd * (1.0 - pd)))
+    )
+    x_inf = eta * (eta + 2.0 * np.sqrt(n / 2.0 + (alpha - 0.25)))
+
+    k = _swerling_k(swerling, n)
+    if math.isinf(k):
+        c_db = 0.0
+    else:
+        c1 = (((17.7006 * pd - 18.4496) * pd + 14.5339) * pd - 3.525) / k
+        c2 = (
+            np.exp(27.31 * pd - 25.14)
+            + (pd - 0.8) * (
+                0.7 * np.log(1e-5 / pfa) + (2.0 * n - 20.0) / 80.0
+            )
+        ) / k
+        c_db = c1 + c2
+
+    return 10.0 * np.log10((10.0 ** (c_db / 10.0)) * x_inf / n)
+
+
 def probability_of_detection(
     snr_db,
     pfa: float = 1e-6,
@@ -123,8 +154,8 @@ def probability_of_detection(
     """Invert ``required_snr_db`` for P_d at the given single-pulse SNR.
 
     Shnidman gives SNR as a function of P_d; it has no closed-form inverse, so
-    this bisects on P_d. The mapping is monotonic in SNR, which makes bisection
-    both safe and exact to tolerance.
+    this bisects on P_d. Vectorized bisection performs the same 24 iterations
+    across every SNR value, avoiding repeated scalar NumPy wrapper overhead.
     """
     scalar = np.isscalar(snr_db) or np.ndim(snr_db) == 0
     values = np.atleast_1d(np.asarray(snr_db, dtype=float))
@@ -132,24 +163,17 @@ def probability_of_detection(
     lo_pd, hi_pd = SHNIDMAN_VALID["pd"]
     snr_at_lo = required_snr_db(lo_pd, pfa, n_pulses, swerling)
     snr_at_hi = required_snr_db(hi_pd, pfa, n_pulses, swerling)
+    low = np.full(values.shape, lo_pd)
+    high = np.full(values.shape, hi_pd)
+    for _ in range(24):
+        mid = 0.5 * (low + high)
+        move_low = _required_snr_db_array(mid, pfa, n_pulses, swerling) < values
+        low = np.where(move_low, mid, low)
+        high = np.where(move_low, high, mid)
 
-    out = np.empty_like(values)
-    for index, snr in enumerate(values):
-        if snr <= snr_at_lo:
-            out[index] = lo_pd
-            continue
-        if snr >= snr_at_hi:
-            out[index] = hi_pd
-            continue
-        low, high = lo_pd, hi_pd
-        for _ in range(60):
-            mid = 0.5 * (low + high)
-            if required_snr_db(mid, pfa, n_pulses, swerling) < snr:
-                low = mid
-            else:
-                high = mid
-        out[index] = 0.5 * (low + high)
-
+    out = 0.5 * (low + high)
+    out = np.where(values <= snr_at_lo, lo_pd, out)
+    out = np.where(values >= snr_at_hi, hi_pd, out)
     return float(out[0]) if scalar else out
 
 

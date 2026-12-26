@@ -98,6 +98,52 @@ def test_probability_of_detection_accepts_arrays_and_scalars():
     assert array.shape == (3,)
 
 
+def _scalar_reference_probability(snr_db, pfa, n_pulses, swerling):
+    """Original 60-iteration scalar inversion used for differential testing."""
+    from sensors.radar_model import SHNIDMAN_VALID
+
+    lo_pd, hi_pd = SHNIDMAN_VALID["pd"]
+    snr_at_lo = required_snr_db(lo_pd, pfa, n_pulses, swerling)
+    snr_at_hi = required_snr_db(hi_pd, pfa, n_pulses, swerling)
+    if snr_db <= snr_at_lo:
+        return lo_pd
+    if snr_db >= snr_at_hi:
+        return hi_pd
+    low, high = lo_pd, hi_pd
+    for _ in range(60):
+        mid = 0.5 * (low + high)
+        if required_snr_db(mid, pfa, n_pulses, swerling) < snr_db:
+            low = mid
+        else:
+            high = mid
+    return 0.5 * (low + high)
+
+
+def test_vectorized_inversion_matches_scalar_reference_for_all_swerling_cases():
+    rng = np.random.default_rng(20261226)
+    for swerling in (0, 1, 2, 3, 4):
+        for n_pulses in (1, 20, 100):
+            snrs = np.concatenate([
+                np.linspace(-40.0, 60.0, 17),
+                rng.uniform(-40.0, 60.0, size=47),
+            ])
+            expected = np.array([
+                _scalar_reference_probability(snr, 1e-6, n_pulses, swerling)
+                for snr in snrs
+            ])
+            actual = probability_of_detection(snrs, 1e-6, n_pulses, swerling)
+            np.testing.assert_allclose(actual, expected, atol=1e-6, rtol=0.0)
+
+
+def test_inversion_preserves_midpoint_edges_and_empty_inputs():
+    pd = 0.5
+    snr = required_snr_db(pd, 1e-6, 20, 1)
+    assert probability_of_detection(snr, 1e-6, 20, 1) == pytest.approx(pd, abs=1e-6)
+    assert probability_of_detection(-np.inf, 1e-6, 20, 1) == 0.1
+    assert probability_of_detection(np.inf, 1e-6, 20, 1) == 0.99
+    assert probability_of_detection(np.array([]), 1e-6, 20, 1).shape == (0,)
+
+
 # --------------------------------------------------------------------------
 # Range equation
 # --------------------------------------------------------------------------
