@@ -127,6 +127,16 @@ class KalmanTracker:
         covariance = np.asarray(covariance, dtype=float)
         if covariance.shape != (9, 9):
             raise ValueError("covariance must be a 9x9 matrix")
+        if not np.all(np.isfinite(covariance)):
+            raise ValueError("covariance must contain only finite values")
+        off_axis = covariance.copy()
+        for axis in range(3):
+            indices = [axis, axis + 3, axis + 6]
+            off_axis[np.ix_(indices, indices)] = 0.0
+        if not np.allclose(off_axis, 0.0, rtol=0.0, atol=1e-12):
+            raise ValueError(
+                "covariance cross-axis correlations are incompatible with the independent-axis model"
+            )
         self._P_axes = np.zeros((3, 3, 3))
         for axis in range(3):
             indices = [axis, axis + 3, axis + 6]
