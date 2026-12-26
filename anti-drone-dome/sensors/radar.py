@@ -17,6 +17,11 @@ import time
 from collections import deque
 import numpy as np
 
+try:
+    from scipy.optimize import linear_sum_assignment
+except ImportError:  # Preserve the dependency-free greedy fallback.
+    linear_sum_assignment = None
+
 from sensors.radar_model import RadarDetectionModel
 
 _DT        = 1.0 / 240.0   # physics timestep
@@ -515,13 +520,73 @@ class MultiTargetRadar:
         )
         return public
 
+    @staticmethod
+    def _greedy_assignment(distances, track_ids, gate):
+        """Original deterministic nearest-neighbor assignment fallback."""
+        candidates = []
+        for detection_index, row in enumerate(distances):
+            for track_index, distance in enumerate(row):
+                candidates.append((float(distance), detection_index, track_ids[track_index]))
+        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+
+        matched_detections = set()
+        matched_tracks = set()
+        associations = []
+        for distance, detection_index, track_id in candidates:
+            if not np.isfinite(distance) or distance > gate:
+                continue
+            if detection_index in matched_detections or track_id in matched_tracks:
+                continue
+            matched_detections.add(detection_index)
+            matched_tracks.add(track_id)
+            associations.append((detection_index, track_id))
+        return associations
+
+    @staticmethod
+    def _optimal_assignment(distances, track_ids, gate):
+        """Minimum-cost one-to-one assignment, accepting only gated pairs."""
+        valid = np.isfinite(distances) & (distances <= gate)
+        # Every valid pair costs less than every rejected pair, so the solver
+        # maximizes accepted matches before minimizing their total distance.
+        rejected_cost = max(float(gate), 1.0) * 1e6
+        rows, columns = linear_sum_assignment(np.where(valid, distances, rejected_cost))
+        return [
+            (int(row), track_ids[int(column)])
+            for row, column in zip(rows, columns)
+            if valid[row, column]
+        ]
+
+    def _associate(self, detections, previous, now):
+        if not detections or not previous:
+            return [], set(), set()
+        track_ids = list(previous)
+        measured = np.asarray([
+            detection["position_estimate"] for detection in detections
+        ], dtype=float)
+        predicted = np.asarray([
+            self._project(track, now)["position_estimate"]
+            for track in previous.values()
+        ], dtype=float)
+        distances = np.linalg.norm(
+            measured[:, np.newaxis, :] - predicted[np.newaxis, :, :], axis=2
+        )
+        assignment = (
+            self._greedy_assignment
+            if linear_sum_assignment is None
+            else self._optimal_assignment
+        )
+        associations = assignment(distances, track_ids, self.association_gate_m)
+        matched_detections = {index for index, _ in associations}
+        matched_tracks = {track_id for _, track_id in associations}
+        return associations, matched_detections, matched_tracks
+
     def scan_many(self, targets: list[dict], timestamp_s: float | None = None) -> list[dict]:
         """Return associated measurements, never scenario ground-truth state.
 
         Each target mapping needs ``id`` and ``position``; ``rcs``, ``type``,
         and ``threat_level`` are optional measurement metadata. Association is
-        global greedy nearest-neighbor with one measurement per track and one
-        track per measurement, stable under input ordering.
+        globally optimal when SciPy is available, with a deterministic greedy
+        fallback and one measurement per track and track per measurement.
         """
         if timestamp_s is None:
             self._time_s += self.dt
@@ -548,28 +613,9 @@ class MultiTargetRadar:
             detections.append(result)
 
         previous = self._tracks
-        candidates = []
-        for detection_index, detection in enumerate(detections):
-            measured = np.asarray(detection["position_estimate"], dtype=float)
-            for track_id, track in previous.items():
-                predicted = self._project(track, now)
-                distance = float(np.linalg.norm(
-                    measured - np.asarray(predicted["position_estimate"], dtype=float)
-                ))
-                candidates.append((distance, detection_index, track_id))
-        candidates.sort(key=lambda item: (item[0], item[1], item[2]))
-
-        matched_detections = set()
-        matched_tracks = set()
-        associations = []
-        for distance, detection_index, track_id in candidates:
-            if distance > self.association_gate_m:
-                continue
-            if detection_index in matched_detections or track_id in matched_tracks:
-                continue
-            matched_detections.add(detection_index)
-            matched_tracks.add(track_id)
-            associations.append((detection_index, track_id))
+        associations, matched_detections, matched_tracks = self._associate(
+            detections, previous, now
+        )
 
         updated: dict[str, dict] = {}
         last_update: dict[str, float] = {}
