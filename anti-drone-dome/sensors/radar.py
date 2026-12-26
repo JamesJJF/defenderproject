@@ -79,30 +79,68 @@ class KalmanTracker:
             self.Q[np.ix_(indices, indices)] = white_jerk
         self.R = np.eye(3) * (meas_std**2)
         self._acceleration_alpha = float(acceleration_alpha)
+        self._F_axis = np.array([
+            [1.0, dt, 0.5 * dt**2],
+            [0.0, 1.0, dt],
+            [0.0, 0.0, 1.0],
+        ])
+        self._Q_axis = white_jerk
+        self._R_diag = np.diag(self.R).copy()
 
     def step(self, meas: np.ndarray | None):
         """Advance one filter interval, optionally applying a measurement."""
         self.x = self.F @ self.x
-        self.P = self.F @ self.P @ self.F.T + self.Q
+        self._P_axes = (
+            np.einsum("ij,ajk,lk->ail", self._F_axis, self._P_axes, self._F_axis)
+            + self._Q_axis[None]
+        )
         if meas is None:
             return
 
         meas = np.asarray(meas, dtype=float)
-        # H = [I | 0 | 0], so avoid three full 9x9 products in the
-        # position-measurement path. The Joseph covariance update is unchanged.
-        y = meas - self.x[:3]
-        S = self.P[:3, :3] + self.R
-        K = self.P[:, :3] @ np.linalg.inv(S)
-        self.x += K @ y
+        # The three motion axes are independent, so use one 3x3 covariance
+        # per axis rather than repeating the equivalent full 9x9 update.
+        innovation = meas - self.x[:3]
+        innovation_variance = self._P_axes[:, 0, 0] + self._R_diag
+        gain = self._P_axes[:, :, 0] / innovation_variance[:, None]
+        self.x += (gain.T * innovation[None, :]).reshape(9)
         # Joseph form remains symmetric and positive semi-definite under
         # long runs and very low measurement noise.
-        residual_projection = np.eye(9)
-        residual_projection[:, :3] -= K
-        self.P = (
-            residual_projection @ self.P @ residual_projection.T
-            + K @ self.R @ K.T
+        residual_projection = np.eye(3)[None] - gain[:, :, None] * np.array([1.0, 0.0, 0.0])
+        self._P_axes = (
+            np.einsum("aij,ajk,alk->ail", residual_projection, self._P_axes, residual_projection)
+            + self._R_diag[:, None, None] * gain[:, :, None] * gain[:, None, :]
         )
-        self.P = 0.5 * (self.P + self.P.T)
+        self._P_axes = 0.5 * (self._P_axes + self._P_axes.transpose(0, 2, 1))
+
+    @property
+    def P(self):
+        """Full 9x9 covariance, reconstructed only when requested."""
+        covariance = np.zeros((9, 9))
+        for axis in range(3):
+            indices = [axis, axis + 3, axis + 6]
+            covariance[np.ix_(indices, indices)] = self._P_axes[axis]
+        return covariance
+
+    @P.setter
+    def P(self, covariance):
+        covariance = np.asarray(covariance, dtype=float)
+        if covariance.shape != (9, 9):
+            raise ValueError("covariance must be a 9x9 matrix")
+        if not np.all(np.isfinite(covariance)):
+            raise ValueError("covariance must contain only finite values")
+        off_axis = covariance.copy()
+        for axis in range(3):
+            indices = [axis, axis + 3, axis + 6]
+            off_axis[np.ix_(indices, indices)] = 0.0
+        if not np.allclose(off_axis, 0.0, rtol=0.0, atol=1e-12):
+            raise ValueError(
+                "covariance cross-axis correlations are incompatible with the independent-axis model"
+            )
+        self._P_axes = np.zeros((3, 3, 3))
+        for axis in range(3):
+            indices = [axis, axis + 3, axis + 6]
+            self._P_axes[axis] = covariance[np.ix_(indices, indices)]
 
     @property
     def pos(self) -> tuple: return tuple(self.x[:3])
@@ -112,7 +150,7 @@ class KalmanTracker:
     def acc(self) -> tuple: return tuple(self.x[6:9])
     @property
     def position_variance_m2(self) -> float:
-        return float(np.trace(self.P[:3, :3]) / 3.0)
+        return float(np.mean(self._P_axes[:, 0, 0]))
 
 
 class RadarNode:

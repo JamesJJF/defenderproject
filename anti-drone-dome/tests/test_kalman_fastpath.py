@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from sensors.radar import KalmanTracker
 
@@ -35,3 +36,19 @@ def test_specialized_measurement_update_matches_general_matrix_form():
         np.testing.assert_allclose(fast.P, fast.P.T, atol=1e-12)
         assert np.all(np.isfinite(fast.x))
         assert np.all(np.isfinite(fast.P))
+
+
+def test_covariance_setter_rejects_unrepresentable_cross_axis_correlation():
+    tracker = KalmanTracker(np.zeros(3), meas_std=1.0)
+    covariance = np.eye(9)
+    covariance[0, 1] = covariance[1, 0] = 0.5
+    with pytest.raises(ValueError, match="cross-axis correlations"):
+        tracker.P = covariance
+
+
+def test_covariance_setter_rejects_nonfinite_values():
+    tracker = KalmanTracker(np.zeros(3), meas_std=1.0)
+    covariance = np.eye(9)
+    covariance[0, 0] = np.nan
+    with pytest.raises(ValueError, match="finite values"):
+        tracker.P = covariance
