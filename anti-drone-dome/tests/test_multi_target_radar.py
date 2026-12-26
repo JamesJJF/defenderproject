@@ -122,3 +122,56 @@ def test_headless_runner_consumes_associated_tracks(monkeypatch):
     assert sensor_ids
     assert sensor_ids.isdisjoint(truth_ids)
     assert all(track_id.startswith("track-") for track_id in sensor_ids)
+
+
+def test_optimal_assignment_improves_greedy_outcome():
+    distances = np.array([[1.0, 2.0], [1.1, 100.0]])
+    track_ids = ["track-a", "track-b"]
+    greedy = MultiTargetRadar._greedy_assignment(distances, track_ids, 200.0)
+    optimal = MultiTargetRadar._optimal_assignment(distances, track_ids, 200.0)
+    greedy_cost = sum(distances[index, track_ids.index(track)] for index, track in greedy)
+    optimal_cost = sum(distances[index, track_ids.index(track)] for index, track in optimal)
+    assert greedy_cost == 101.0
+    assert optimal_cost == 3.1
+    assert optimal == [(0, "track-b"), (1, "track-a")]
+
+
+def test_assignment_handles_empty_ungated_and_nonfinite_matrices():
+    track_ids = ["track-a", "track-b"]
+    for assignment in (
+        MultiTargetRadar._greedy_assignment,
+        MultiTargetRadar._optimal_assignment,
+    ):
+        assert assignment(np.empty((0, 2)), track_ids, 5.0) == []
+        assert assignment(np.empty((2, 0)), [], 5.0) == []
+        assert assignment(np.full((2, 2), 6.0), track_ids, 5.0) == []
+        assert assignment(np.full((2, 2), np.nan), track_ids, 5.0) == []
+
+
+def test_optimal_assignment_matches_exhaustive_minimum():
+    from itertools import permutations
+
+    matrices = [
+        np.array([[4.0, 2.0, 8.0], [2.0, 3.0, 7.0], [3.0, 1.0, 6.0]]),
+        np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]]),
+        np.array([[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]),
+    ]
+    track_ids = ["a", "b", "c"]
+    for matrix in matrices:
+        ids = track_ids[: matrix.shape[1]]
+        rows, columns = matrix.shape
+        if rows <= columns:
+            expected = min(
+                sum(matrix[row, choice[row]] for row in range(rows))
+                for choice in permutations(range(columns), rows)
+            )
+        else:
+            expected = min(
+                sum(matrix[choice[column], column] for column in range(columns))
+                for choice in permutations(range(rows), columns)
+            )
+        pairs = MultiTargetRadar._optimal_assignment(matrix, ids, 100.0)
+        actual = sum(matrix[index, ids.index(track)] for index, track in pairs)
+        assert actual == expected
+        assert len({index for index, _ in pairs}) == len(pairs)
+        assert len({track for _, track in pairs}) == len(pairs)
