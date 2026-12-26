@@ -137,18 +137,28 @@ def test_vectorized_inversion_matches_scalar_at_correction_boundaries():
             np.testing.assert_allclose(actual, pds, atol=1e-6, rtol=0.0)
 
 
-def test_shnidman_required_snr_matches_exact_swerling_inverse():
-    """Cover 450 points, including the documented Swerling corner errors."""
-    errors = []
+def test_shnidman_model_matches_exact_swerling_reference():
+    """Check required SNR and public Pd at the same 450 exact-model points."""
+    snr_errors = []
+    pd_errors = []
     for swerling in range(5):
         for pd in (0.1, 0.3, 0.5, 0.9, 0.95, 0.99):
             for pfa in (1e-9, 1e-6, 1e-3):
                 for n in (1, 4, 20, 40, 100):
-                    exact = _exact_required_snr(pd, pfa, n, swerling)
-                    errors.append(required_snr_db(pd, pfa, n, swerling) - exact)
-    errors = np.asarray(errors)
+                    exact_snr = _exact_required_snr(pd, pfa, n, swerling)
+                    snr_errors.append(
+                        required_snr_db(pd, pfa, n, swerling) - exact_snr
+                    )
+                    pd_errors.append(
+                        probability_of_detection(exact_snr, pfa, n, swerling) - pd
+                    )
+    snr_errors = np.asarray(snr_errors)
+    pd_errors = np.asarray(pd_errors)
     # Shnidman is approximate at the Pd/Pfa corners; the old equation mistakes
     # produced errors above 5.9 dB and are outside every one of these limits.
-    assert np.max(np.abs(errors)) < 1.1
-    assert np.mean(np.abs(errors)) < 0.25
-    assert np.sqrt(np.mean(errors**2)) < 0.30
+    assert np.max(np.abs(snr_errors)) < 1.1
+    assert np.mean(np.abs(snr_errors)) < 0.25
+    assert np.sqrt(np.mean(snr_errors**2)) < 0.30
+    assert np.max(np.abs(pd_errors)) < 0.06
+    assert np.mean(np.abs(pd_errors)) < 0.012
+    assert np.sqrt(np.mean(pd_errors**2)) < 0.02
