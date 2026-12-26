@@ -1966,6 +1966,7 @@ def _mission_loop(state_q, ctrl_q, dash_proc, shared_state=None, state_lock=None
         import traceback
         print(f"\n[SIM] Crash: {e}")
         traceback.print_exc()
+        return 1
 
     if USE_VISPY and shared_state is not None:
         with state_lock:
@@ -2502,14 +2503,14 @@ def main():
 
             shared_state["app_quit"] = True
             phys_thread.join(timeout=4)
+            return 0
         else:
             if args.swarm_live:
-                _run_swarm_mission(
+                return _run_swarm_mission(
                     args.swarm_live, telemetry_udp=args.telemetry_udp,
                     state_q=state_q, ctrl_q=ctrl_q,
                 )
-            else:
-                _mission_loop(state_q, ctrl_q, dash_proc)
+            return _mission_loop(state_q, ctrl_q, dash_proc)
 
     except KeyboardInterrupt:
         print("\n[SIM] Interrupted by user.")
@@ -2524,4 +2525,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

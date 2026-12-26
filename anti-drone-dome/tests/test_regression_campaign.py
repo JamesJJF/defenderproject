@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -46,7 +47,7 @@ def test_campaign_catalog_is_versioned_unique_and_repeatable():
 
 
 def test_campaign_rejects_duplicate_scenario_ids(tmp_path):
-    data = json.loads(open(CATALOG, encoding="utf-8").read())
+    data = json.loads(Path(CATALOG).read_text(encoding="utf-8"))
     data["scenarios"].append(dict(data["scenarios"][0]))
     path = tmp_path / "invalid.json"
     path.write_text(json.dumps(data), encoding="utf-8")

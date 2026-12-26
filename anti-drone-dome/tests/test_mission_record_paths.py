@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -76,9 +77,9 @@ def test_snapshot_records_its_events_once(tmp_path):
 
     events = [
         json.loads(line)
-        for line in open(
-            os.path.join(recorder.run_dir, "events.jsonl"), encoding="utf-8"
-        )
+        for line in Path(recorder.run_dir, "events.jsonl").read_text(
+            encoding="utf-8"
+        ).splitlines()
     ]
     assert [e["message"] for e in events] == [
         "Radar track acquired",
@@ -98,18 +99,18 @@ def test_manifest_counts_match_the_files(tmp_path):
         })
     recorder.finalize({"result": "TEST"})
 
-    manifest = json.load(
-        open(os.path.join(recorder.run_dir, "manifest.json"), encoding="utf-8")
+    manifest = json.loads(
+        Path(recorder.run_dir, "manifest.json").read_text(encoding="utf-8")
     )
-    telemetry_lines = sum(
-        1 for _ in open(
-            os.path.join(recorder.run_dir, "telemetry.jsonl"), encoding="utf-8"
-        )
+    telemetry_lines = len(
+        Path(recorder.run_dir, "telemetry.jsonl").read_text(
+            encoding="utf-8"
+        ).splitlines()
     )
-    event_lines = sum(
-        1 for _ in open(
-            os.path.join(recorder.run_dir, "events.jsonl"), encoding="utf-8"
-        )
+    event_lines = len(
+        Path(recorder.run_dir, "events.jsonl").read_text(
+            encoding="utf-8"
+        ).splitlines()
     )
     assert manifest["sample_count"] == telemetry_lines == 5
     assert manifest["event_count"] == event_lines == 3
@@ -120,8 +121,8 @@ def test_manifest_artifact_hashes_are_present(tmp_path):
     recorder.record_snapshot({"mission_time": 0.0, "dome_status": "CLEAR"})
     recorder.finalize({"result": "TEST"})
 
-    manifest = json.load(
-        open(os.path.join(recorder.run_dir, "manifest.json"), encoding="utf-8")
+    manifest = json.loads(
+        Path(recorder.run_dir, "manifest.json").read_text(encoding="utf-8")
     )
     for name in ("telemetry", "events"):
         entry = manifest["artifacts"][name]

@@ -3,6 +3,7 @@ import json
 import math
 import os
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -164,13 +165,13 @@ def test_mission_recorder_writes_hashed_manifest(tmp_path):
         "camera_frame": np.zeros((720, 1280, 3), dtype=np.uint8),
     })
     recorder.finalize({"result": "INTERCEPTED"})
-    loaded = json.loads(open(recorder.manifest_path, encoding="utf-8").read())
+    loaded = json.loads(Path(recorder.manifest_path).read_text(encoding="utf-8"))
     assert loaded["result"]["result"] == "INTERCEPTED"
     assert loaded["sample_count"] == 1
     assert loaded["event_count"] == 1
     assert loaded["artifacts"]["telemetry"]["sha256"]
     assert loaded["artifacts"]["events"]["sha256"]
-    telemetry = open(recorder.telemetry_path, encoding="utf-8").read()
+    telemetry = Path(recorder.telemetry_path).read_text(encoding="utf-8")
     assert "camera_frame" not in telemetry
     assert os.path.getsize(recorder.telemetry_path) < 10_000
 
@@ -251,7 +252,7 @@ def test_acmi_uses_current_format_and_latitude_scaled_longitude(tmp_path):
     finally:
         path = writer.filepath
         writer.close()
-    content = open(path, encoding="utf-8").read()
+    content = Path(path).read_text(encoding="utf-8")
     assert "FileType=text/acmi/tacview" in content
     assert "FileVersion=2.2" in content
     assert "ReferenceTime=2024-" not in content

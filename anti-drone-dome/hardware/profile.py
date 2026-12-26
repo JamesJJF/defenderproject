@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from dataclasses import dataclass
 
@@ -57,6 +58,8 @@ def _require_number(mapping: dict, key: str, minimum: float = 0.0) -> float:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ValueError(f"{key} must be numeric")
     value = float(value)
+    if not math.isfinite(value):
+        raise ValueError(f"{key} must be finite")
     if value < minimum:
         raise ValueError(f"{key} must be >= {minimum}")
     return value
