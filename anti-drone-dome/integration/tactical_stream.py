@@ -228,10 +228,12 @@ class TacticalUdpPublisher:
         }
         payload = encode_tactical_packet(packet)
         self._socket.sendto(payload, (self.endpoint.host, self.endpoint.port))
+        # The network epoch is consumed once the datagram is sent. Recording
+        # failures must not reuse that sequence on a later packet.
+        self._sequence += 1
         if self._recording is not None:
             self._recording.write(payload + b"\n")
             self._recording.flush()
-        self._sequence += 1
         return packet
 
     def close(self) -> None:
