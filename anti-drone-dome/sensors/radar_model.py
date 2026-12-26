@@ -87,7 +87,7 @@ def required_snr_db(
     pfa = float(np.clip(pfa, *SHNIDMAN_VALID["pfa"]))
     n = int(np.clip(n_pulses, *SHNIDMAN_VALID["n_pulses"]))
 
-    alpha = 0.0 if n < 40 else 0.25 / n
+    alpha = 0.0 if n < 40 else 0.25
     eta = (
         math.sqrt(-0.8 * math.log(4.0 * pfa * (1.0 - pfa)))
         + math.copysign(1.0, pd - 0.5)
@@ -108,7 +108,8 @@ def required_snr_db(
                 0.7 * math.log(1e-5 / pfa) + (2.0 * n - 20.0) / 80.0
             )
         ) / k
-        c_db = c1 + c2
+        # Shnidman's high-Pd correction applies only above 0.872.
+        c_db = c1 + (c2 if pd > 0.872 else 0.0)
 
     c_linear = 10.0 ** (c_db / 10.0)
     return 10.0 * math.log10(c_linear * x_inf / n)
@@ -120,7 +121,7 @@ def _required_snr_db_array(pd, pfa, n_pulses, swerling):
     pfa = float(np.clip(pfa, *SHNIDMAN_VALID["pfa"]))
     n = int(np.clip(n_pulses, *SHNIDMAN_VALID["n_pulses"]))
 
-    alpha = 0.0 if n < 40 else 0.25 / n
+    alpha = 0.0 if n < 40 else 0.25
     # math.copysign(1.0, pd - 0.5) is +1 when pd is exactly 0.5.
     sign = np.where(pd < 0.5, -1.0, 1.0)
     eta = (
@@ -140,7 +141,7 @@ def _required_snr_db_array(pd, pfa, n_pulses, swerling):
                 0.7 * np.log(1e-5 / pfa) + (2.0 * n - 20.0) / 80.0
             )
         ) / k
-        c_db = c1 + c2
+        c_db = c1 + np.where(pd > 0.872, c2, 0.0)
 
     return 10.0 * np.log10((10.0 ** (c_db / 10.0)) * x_inf / n)
 
