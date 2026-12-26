@@ -64,6 +64,3 @@ testpaths = ["tests"]
 markers = [
     "perf: performance budget checks; host-relative, excluded from the fast suite",
 ]
-filterwarnings = [
-    "ignore::DeprecationWarning",
-]
