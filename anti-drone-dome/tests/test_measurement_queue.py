@@ -263,3 +263,59 @@ def test_queued_radar_preserves_dwell_freshness():
     assert fresh.result[0]["track_age_s"] == 0.0
     assert queued.stats()["completed"] == 3
     assert queued.close()
+
+
+def test_queued_radar_matches_synchronous_output_exactly():
+    options = {
+        "station_pos": (0.0, 0.0, 0.0),
+        "max_range": 500.0,
+        "noise_std": 0.0,
+        "detection_model": AlwaysDetects(),
+        "seed": 17,
+        "dwell_steps": 2,
+        "max_coast_s": 1.0,
+        "dt": 0.05,
+    }
+    synchronous = MultiTargetRadar(**options)
+    queued = QueuedMultiTargetRadar(MultiTargetRadar(**options))
+    for step in range(6):
+        target = {
+            "id": "target",
+            "position": (100.0 + step, 0.0, 20.0),
+            "type": "consumer_quad",
+            "threat_level": "MEDIUM",
+            "rcs": 0.05,
+        }
+        timestamp = step * 0.05
+        expected = synchronous.scan_many([target], timestamp_s=timestamp)
+        queued.submit([target], timestamp_s=timestamp)
+        completion = queued.poll(timeout_s=1.0)
+        assert completion is not None
+        assert completion.result == expected
+        assert completion.capture_time_s == timestamp
+    stats = queued.stats()
+    assert stats["completed"] == 6
+    assert stats["dropped_superseded"] == 0
+    assert stats["dropped_stale_queue"] == 0
+    assert queued.close()
+
+
+def test_ten_thousand_frame_burst_is_bounded_and_accounted():
+    queue = LatestMeasurementQueue(lambda payload: payload)
+    count = 10_000
+    for sequence in range(count):
+        queue.submit(sequence, sequence=sequence, capture_time_s=float(sequence),
+                     capture_clock="simulation-relative")
+        if sequence % 1000 == 0:
+            assert queue.stats()["queue_depth"] <= 2
+    assert queue.wait_until_idle(timeout_s=10.0)
+    completion = queue.poll(timeout_s=1.0)
+    stats = queue.stats()
+    assert completion.sequence == count - 1
+    assert stats["submitted"] == count
+    assert stats["accepted"] == count
+    assert stats["completed"] + stats["dropped_superseded"] == count
+    assert stats["last_sequence"] == count - 1
+    assert stats["queue_depth"] == 0
+    assert stats["errors"] == 0
+    assert queue.close()
