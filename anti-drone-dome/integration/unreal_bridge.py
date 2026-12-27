@@ -23,6 +23,7 @@ import os
 import socket
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -83,19 +84,33 @@ def _ecef_to_geodetic(x: float, y: float, z: float):
     return math.degrees(lat), math.degrees(lon), height
 
 
+@lru_cache(maxsize=32)
+def _origin_frame(lat_deg: float, lon_deg: float, height_m: float):
+    """Cache bounded origin ECEF coordinates and rotation components."""
+    x0, y0, z0 = _geodetic_to_ecef(lat_deg, lon_deg, height_m)
+    lat = math.radians(lat_deg)
+    lon = math.radians(lon_deg)
+    return (
+        x0,
+        y0,
+        z0,
+        math.sin(lat),
+        math.cos(lat),
+        math.sin(lon),
+        math.cos(lon),
+    )
+
+
 def geodetic_from_enu(origin: dict, east: float, north: float, up: float):
     """Convert a local ENU offset (metres) about ``origin`` to WGS84 lat/lon/alt."""
     lat0 = float(origin["latitude"])
     lon0 = float(origin["longitude"])
     height0 = float(origin["altitude_m"])
-    x0, y0, z0 = _geodetic_to_ecef(lat0, lon0, height0)
-
-    lat = math.radians(lat0)
-    lon = math.radians(lon0)
-    sin_lat = math.sin(lat)
-    cos_lat = math.cos(lat)
-    sin_lon = math.sin(lon)
-    cos_lon = math.cos(lon)
+    x0, y0, z0, sin_lat, cos_lat, sin_lon, cos_lon = _origin_frame(
+        lat0,
+        lon0,
+        height0,
+    )
 
     dx = -sin_lon * east - sin_lat * cos_lon * north + cos_lat * cos_lon * up
     dy = cos_lon * east - sin_lat * sin_lon * north + cos_lat * sin_lon * up
