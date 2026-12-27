@@ -39,6 +39,7 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.observation-policy-campaign.v1` | Paired observation-policy campaign | Multi-recording aggregates, paired deltas, acceptance gates, and variant recommendations |
 | `aegis.capture-dwell.v1` | Scheduled capture framing | Sequence, scheduled/actual capture times, clock domain, lateness, samples, and dwell duration |
 | `aegis.transport-integrity-stats.v1` | Streaming transport parser | CRC, resynchronization, late/missing/dropped/truncated frame and byte counters |
+| `aegis.geodetic-conversion-benchmark.v1` | Geodetic conversion benchmark | Exact parity and host conversion timing distributions |
 
 ## Tactical UDP
 
@@ -88,6 +89,12 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 UDP is intentionally lightweight and unordered. Consumers must reject malformed
 packets, monitor sequence gaps, and treat stale state as unavailable rather
 than extrapolating indefinitely.
+
+Publishers include a unique `mission_id` (up to 64 characters) in each tactical
+packet. A new, previously unseen mission ID starts a fresh sequence epoch;
+returning to an older ID or omitting the ID after an identified epoch is rejected.
+Legacy recordings without mission IDs remain valid but are accepted only with
+strictly increasing sequence and mission time—time-only restarts are not accepted.
 
 The canonical schema is
 [`aegis.tactical.v1.schema.json`](../schemas/aegis.tactical.v1.schema.json).

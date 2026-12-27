@@ -7,6 +7,7 @@ import math
 import os
 import socket
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
@@ -60,6 +61,11 @@ def validate_tactical_packet(packet: dict) -> None:
     sequence = packet.get("sequence")
     if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
         raise ValueError("sequence must be a non-negative integer")
+    mission_id = packet.get("mission_id")
+    if mission_id is not None and (
+        not isinstance(mission_id, str) or not mission_id or len(mission_id) > 64
+    ):
+        raise ValueError("mission_id must be a non-empty string of at most 64 characters")
     _require_number(packet.get("mission_time_s"), "mission_time_s", minimum=0.0)
     if packet.get("timestamp_clock") != "simulation-relative":
         raise ValueError("timestamp_clock must be simulation-relative")
@@ -147,9 +153,22 @@ class TacticalSequenceTracker:
     def __init__(self):
         self.last_sequence: int | None = None
         self.last_mission_time_s: float | None = None
+        self.mission_id: str | None = None
+        self._seen_mission_ids: set[str] = set()
 
     def accept(self, packet: dict) -> int:
         validate_tactical_packet(packet)
+        mission_id = packet.get("mission_id")
+        if mission_id is not None:
+            if mission_id in self._seen_mission_ids and mission_id != self.mission_id:
+                raise ValueError(f"mission_id epoch moved backwards to {mission_id}")
+            if mission_id not in self._seen_mission_ids:
+                self._seen_mission_ids.add(mission_id)
+                self.mission_id = mission_id
+                self.last_sequence = None
+                self.last_mission_time_s = None
+        elif self.mission_id is not None:
+            raise ValueError("mission_id is required after an identified epoch")
         sequence = packet["sequence"]
         mission_time_s = float(packet["mission_time_s"])
         if self.last_sequence is not None and sequence <= self.last_sequence:
@@ -194,8 +213,16 @@ class TacticalUdpPublisher:
         endpoint: UdpEndpoint,
         *,
         recording_path: str | os.PathLike | None = None,
+        mission_id: str | None = None,
     ):
         self.endpoint = endpoint
+        self.mission_id = uuid.uuid4().hex if mission_id is None else mission_id
+        if (
+            not isinstance(self.mission_id, str)
+            or not self.mission_id
+            or len(self.mission_id) > 64
+        ):
+            raise ValueError("mission_id must be a non-empty string of at most 64 characters")
         self._sequence = 0
         self._recording = None
         self.recording_path: Path | None = None
@@ -226,6 +253,9 @@ class TacticalUdpPublisher:
             "sequence": self._sequence,
             **state,
         }
+        mission_id = getattr(self, "mission_id", None)
+        if mission_id is not None:
+            packet["mission_id"] = mission_id
         payload = encode_tactical_packet(packet)
         self._socket.sendto(payload, (self.endpoint.host, self.endpoint.port))
         # The network epoch is consumed once the datagram is sent. Recording

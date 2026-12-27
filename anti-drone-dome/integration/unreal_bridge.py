@@ -23,6 +23,7 @@ import os
 import socket
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -83,19 +84,33 @@ def _ecef_to_geodetic(x: float, y: float, z: float):
     return math.degrees(lat), math.degrees(lon), height
 
 
+@lru_cache(maxsize=32)
+def _origin_frame(lat_deg: float, lon_deg: float, height_m: float):
+    """Cache bounded origin ECEF coordinates and rotation components."""
+    x0, y0, z0 = _geodetic_to_ecef(lat_deg, lon_deg, height_m)
+    lat = math.radians(lat_deg)
+    lon = math.radians(lon_deg)
+    return (
+        x0,
+        y0,
+        z0,
+        math.sin(lat),
+        math.cos(lat),
+        math.sin(lon),
+        math.cos(lon),
+    )
+
+
 def geodetic_from_enu(origin: dict, east: float, north: float, up: float):
     """Convert a local ENU offset (metres) about ``origin`` to WGS84 lat/lon/alt."""
     lat0 = float(origin["latitude"])
     lon0 = float(origin["longitude"])
     height0 = float(origin["altitude_m"])
-    x0, y0, z0 = _geodetic_to_ecef(lat0, lon0, height0)
-
-    lat = math.radians(lat0)
-    lon = math.radians(lon0)
-    sin_lat = math.sin(lat)
-    cos_lat = math.cos(lat)
-    sin_lon = math.sin(lon)
-    cos_lon = math.cos(lon)
+    x0, y0, z0, sin_lat, cos_lat, sin_lon, cos_lon = _origin_frame(
+        lat0,
+        lon0,
+        height0,
+    )
 
     dx = -sin_lon * east - sin_lat * cos_lon * north + cos_lat * cos_lon * up
     dy = cos_lon * east - sin_lat * sin_lon * north + cos_lat * sin_lon * up
@@ -186,7 +201,7 @@ def swarm_to_tactical_packet(packet: dict) -> dict:
             "orientation_xyzw": [0.0, 0.0, 0.0, 1.0],
         }
 
-    return {
+    tactical = {
         "schema": "aegis.tactical.v1",
         "sequence": packet["sequence"],
         "mission_time_s": packet["mission_time_s"],
@@ -205,6 +220,9 @@ def swarm_to_tactical_packet(packet: dict) -> dict:
                 track_type="quadcopter"),
         },
     }
+    if "mission_id" in packet:
+        tactical["mission_id"] = packet["mission_id"]
+    return tactical
 
 
 def encode_bridge_packet(enriched: dict) -> bytes:
@@ -244,8 +262,6 @@ class UnrealTelemetryBridge:
         self.unreal = unreal
         self.stats = BridgeStats()
         self._tracker = TacticalSequenceTracker()
-        self._swarm_last_sequence: int | None = None
-        self._swarm_last_mission_time: float | None = None
         self._rx: socket.socket | None = None
         self._tx: socket.socket | None = None
 
@@ -266,43 +282,10 @@ class UnrealTelemetryBridge:
         try:
             packet = json.loads(data.decode("utf-8"))
             if packet.get("schema") == SWARM_SCHEMA:
-                validate_swarm_packet(packet)
-                sequence = packet["sequence"]
-                mission_time = float(packet["mission_time_s"])
-                # A new swarm mission owns a new sequence epoch. It is safe to
-                # reset only when its simulation-relative clock also restarts;
-                # ordinary duplicates and out-of-order UDP remain rejected.
-                if (self._swarm_last_sequence is not None
-                        and sequence <= self._swarm_last_sequence
-                        and self._swarm_last_mission_time is not None
-                        and mission_time < self._swarm_last_mission_time
-                        and mission_time <= 1.0):
-                    self._swarm_last_sequence = None
-                    self._swarm_last_mission_time = None
-                if self._swarm_last_sequence is not None and sequence <= self._swarm_last_sequence:
-                    raise ValueError("stale swarm sequence")
-                if self._swarm_last_mission_time is not None and mission_time < self._swarm_last_mission_time:
-                    raise ValueError("swarm mission time moved backwards")
-                dropped = 0 if self._swarm_last_sequence is None else max(
-                    0, sequence - self._swarm_last_sequence - 1)
-                self._swarm_last_sequence = sequence
-                self._swarm_last_mission_time = mission_time
                 packet = swarm_to_tactical_packet(packet)
-            else:
-                # A regular simulator mission begins a fresh sequence epoch.
-                # Reset only when its simulation-relative clock also restarts;
-                # ordinary duplicates and out-of-order UDP remain rejected.
-                sequence = packet.get("sequence")
-                mission_time = packet.get("mission_time_s")
-                if (self._tracker.last_sequence is not None
-                        and isinstance(sequence, int)
-                        and sequence <= self._tracker.last_sequence
-                        and isinstance(mission_time, (int, float))
-                        and self._tracker.last_mission_time_s is not None
-                        and mission_time < self._tracker.last_mission_time_s
-                        and mission_time <= 1.0):
-                    self._tracker = TacticalSequenceTracker()
-                dropped = self._tracker.accept(packet)
+            # Only a new, unique mission_id can start an epoch. Legacy packets
+            # without one remain strictly ordered; time-only restarts are rejected.
+            dropped = self._tracker.accept(packet)
         except (ValueError, UnicodeDecodeError):
             self.stats.rejected += 1
             return None
