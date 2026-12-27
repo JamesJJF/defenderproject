@@ -1,0 +1,10 @@
+{
+  "name": "operator-waypoint-editor",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "python dev_server.py",
+    "test": "node --test tests/model.test.js tests/markup.test.js"
+  }
+}
