@@ -30,6 +30,9 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.airframe-profiles.v1` | Airframe catalog | Physical, aerodynamic, propulsion, energy, visual, and evidence parameters |
 | `aegis.airframe-calibration.v1` | Calibration tool | Bounded candidate recommendations from aligned logs |
 | `aegis.multirate-sensing-benchmark.v1` | Multi-rate sensor benchmark | Physical dwell scan counts, full-path timings, and speedups |
+| `aegis.measurement-timing.v1` | Measurement queue completion | Stage, sequence, capture clock, queue wait, processing, and same-clock latency |
+| `aegis.measurement-queue-stats.v1` | Measurement queue | Accepted, completed, superseded, stale, close-drop, sequence/depth, age-budget, error, and timing counters |
+| `aegis.measurement-queue-benchmark.v1` | Queue A/B benchmark | Synchronous, paced, and burst timing plus exact work/drop counts |
 
 ## Tactical UDP
 

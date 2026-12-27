@@ -101,6 +101,7 @@ nav:
       - Workbench overview: validation/overview.md
       - Regression campaign: validation/regression-campaign.md
       - Hardware readiness: validation/hardware-readiness.md
+      - Orin queue and timing: validation/orin-queue-timing-acceptance.md
       - Current evidence: results/current-evidence.md
   - Operations:
       - Mission recording and replay: operations/mission-recording.md
