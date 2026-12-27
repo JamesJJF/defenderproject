@@ -25,8 +25,8 @@ class ObservationFrame:
     quality: float = 1.0
 
     def __post_init__(self):
-        if self.index < 0:
-            raise ValueError("frame index must be non-negative")
+        if isinstance(self.index, bool) or not isinstance(self.index, int) or self.index < 0:
+            raise ValueError("frame index must be a non-negative integer")
         if not math.isfinite(self.timestamp_s) or self.timestamp_s < 0.0:
             raise ValueError("frame timestamp must be finite and non-negative")
         if not self.camera_id:
@@ -72,7 +72,7 @@ class ObservationPolicy:
             raise ValueError("token_budget must be a positive integer")
         if not math.isfinite(temporal_decay_s) or temporal_decay_s <= 0.0:
             raise ValueError("temporal_decay_s must be finite and positive")
-        weights = dict(camera_weights or {"eo": 1.0})
+        weights = dict(camera_weights if camera_weights is not None else {"eo": 1.0})
         if not weights or any(not name for name in weights):
             raise ValueError("camera_weights must contain named cameras")
         if any(not math.isfinite(value) or value <= 0.0 for value in weights.values()):
@@ -187,6 +187,8 @@ class ObservationPolicy:
         """Return camera-weighted quality after exponential temporal decay."""
         if not math.isfinite(now_s) or now_s < frame.timestamp_s:
             raise ValueError("confidence time must be finite and not precede the frame")
+        if frame.camera_id not in self.camera_weights:
+            raise ValueError(f"no weight configured for camera {frame.camera_id!r}")
         age_s = now_s - frame.timestamp_s
         weighted_quality = min(
             1.0,
