@@ -55,6 +55,8 @@ class CaptureFrame:
             raise ValueError("sample_count must be a positive integer")
         if not math.isfinite(self.sample_rate_hz) or self.sample_rate_hz <= 0.0:
             raise ValueError("sample_rate_hz must be finite and positive")
+        if not math.isfinite(self.dwell_duration_s):
+            raise ValueError("dwell duration must be finite")
         if not isinstance(self.payload, bytes):
             raise TypeError("payload must be bytes")
 
@@ -246,7 +248,10 @@ class CaptureSession:
     def write(self, frame):
         if self._closed:
             raise RuntimeError("capture session is closed")
-        self._stream.write(encode_frame(frame))
+        encoded = encode_frame(frame)
+        written = self._stream.write(encoded)
+        if written is not None and written != len(encoded):
+            raise OSError(f"short capture write: {written} of {len(encoded)} bytes")
 
     def close(self):
         if not self._closed:

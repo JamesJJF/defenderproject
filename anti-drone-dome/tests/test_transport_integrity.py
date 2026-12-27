@@ -140,11 +140,33 @@ def test_write_failure_closes_and_removes_partial_recording(tmp_path):
     assert not path.exists()
 
 
+def test_short_write_closes_and_removes_partial_recording(tmp_path):
+    class ShortStream:
+        def __init__(self):
+            self.closed = False
+
+        def write(self, data):
+            return max(0, len(data) - 1)
+
+        def close(self):
+            self.closed = True
+
+    stream = ShortStream()
+    path = tmp_path / "capture.aeg"
+    with pytest.raises(OSError, match="short capture write"):
+        with CaptureSession(path, stream=stream) as session:
+            session.write(_frame())
+    assert stream.closed
+    assert not path.exists()
+
+
 def test_invalid_metadata_and_session_state_are_rejected(tmp_path):
     with pytest.raises(ValueError, match="actual capture"):
         _frame(actual=0.5)
     with pytest.raises(ValueError, match="sample_rate"):
         CaptureFrame(0, 1.0, 1.0, "monotonic", 1, 0.0, b"x")
+    with pytest.raises(ValueError, match="dwell duration"):
+        CaptureFrame(0, 1.0, 1.0, "monotonic", 1, 5e-324, b"x")
     session = CaptureSession(tmp_path / "capture.aeg")
     session.close()
     with pytest.raises(RuntimeError, match="closed"):

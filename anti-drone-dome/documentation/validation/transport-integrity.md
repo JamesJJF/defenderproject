@@ -38,10 +38,10 @@ Run the fault-injection regressions:
 python -m pytest -q -W error tests/test_transport_integrity.py
 ```
 
-The ten tests cover metadata round trips, every possible split point, CRC damage,
-garbage and oversized frames, duplicate sequences, late rejection, sequence gaps,
-truncation, successful retention, exception cleanup, write-failure cleanup, and
-invalid inputs.
+The eleven tests cover metadata round trips, every possible split point, CRC
+damage, garbage and oversized frames, duplicate sequences, late rejection,
+sequence gaps, truncation, successful retention, exception cleanup, write-failure
+and short-write cleanup, and invalid inputs.
 
 ## Acceptance boundary
 
