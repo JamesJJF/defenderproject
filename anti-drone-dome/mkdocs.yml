@@ -105,6 +105,7 @@ nav:
       - Orin SM87 HITL runbook: validation/orin-sm87-hitl-acceptance.md
       - Burst denoising prototype: validation/burst-denoising.md
       - Transport integrity prototype: validation/transport-integrity.md
+      - Asynchronous recording writer: validation/async-recording-writer.md
       - Observation and A* prototypes: validation/observation-navigation-prototypes.md
       - Observation-policy campaign: validation/observation-policy-campaign.md
       - Current evidence: results/current-evidence.md

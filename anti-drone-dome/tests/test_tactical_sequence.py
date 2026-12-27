@@ -56,10 +56,7 @@ class _Socket:
 
 
 class _FailingRecording:
-    def write(self, payload):
-        return len(payload)
-
-    def flush(self):
+    def submit(self, payload):
         raise OSError("simulated recording failure")
 
 
