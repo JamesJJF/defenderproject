@@ -12,7 +12,7 @@ authoritative simulation path. No learned shadow planner is included.
 
 - `all` mode for unrestricted replay and `budgeted` mode for constrained replay;
 - independent positive frame and token budgets;
-- uniform endpoint-covering or deterministic salience sampling;
+- uniform endpoint-covering, deterministic salience, or hybrid sampling;
 - non-negative motion scores and per-camera quality weights;
 - exponential temporal-confidence decay; and
 - validation of timestamps, frame identity, camera configuration, token costs,
@@ -38,11 +38,11 @@ python scripts/benchmark_observation_policy.py --output ../analysis/observation-
 
 The deterministic default recording produced the following host result:
 
-| Variant | Outcome | Duration | Observations used | Minimum separation | Iteration p50 |
-|---|---|---:|---:|---:|---:|
-| Every-frame APN | Intercepted | 1.500 s | 45 | 0.977 m | 0.113 ms |
-| Uniform budget | Intercepted | 1.467 s | 8 | 0.903 m | 0.112 ms |
-| Salience budget | Intercepted | 3.033 s | 1 | 0.760 m | 0.018 ms |
+| Variant | Outcome | Duration | Observations used | Minimum separation |
+|---|---|---:|---:|---:|
+| Every-frame APN | Intercepted | 1.500 s | 45 | 0.977 m |
+| Uniform budget | Intercepted | 1.467 s | 8 | 0.903 m |
+| Salience budget | Intercepted | 2.933 s | 15 | 0.921 m |
 
 The salience variant is slower in this case and its lower iteration p50 reflects
 waiting with no fresh observation, not superior guidance. This is one synthetic

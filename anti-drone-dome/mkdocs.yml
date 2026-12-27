@@ -104,6 +104,7 @@ nav:
       - Orin queue and timing: validation/orin-queue-timing-acceptance.md
       - Burst denoising prototype: validation/burst-denoising.md
       - Observation and A* prototypes: validation/observation-navigation-prototypes.md
+      - Observation-policy campaign: validation/observation-policy-campaign.md
       - Current evidence: results/current-evidence.md
   - Operations:
       - Mission recording and replay: operations/mission-recording.md

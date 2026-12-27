@@ -76,6 +76,20 @@ def test_temporal_decay_rewards_freshness_and_decays_confidence():
     assert policy.confidence(frames[0], 1.0) == pytest.approx(math.exp(-1.0))
 
 
+def test_hybrid_combines_freshness_anchors_and_salience():
+    frames = tuple(
+        ObservationFrame(index, float(index), "eo", motion_score=5.0 if index == 4 else 0.0)
+        for index in range(9)
+    )
+    policy = ObservationPolicy(frame_budget=4, sampling_strategy="hybrid")
+    first = policy.select(frames)
+    second = policy.select(frames)
+    assert first == second
+    assert len(first.frames) == 4
+    assert first.tokens_used == 4
+    assert {0, 4, 8} <= {frame.index for frame in first.frames}
+
+
 def test_empty_sequence_is_allowed():
     selection = ObservationPolicy().select(())
     assert selection.frames == ()

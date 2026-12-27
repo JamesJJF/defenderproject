@@ -36,6 +36,7 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.burst-denoise-benchmark.v1` | Burst denoising A/B benchmark | Synthetic-burst MSE, alignment metadata, and host timing distributions |
 | `aegis.observation-recording.v1` | Offline observation replay | Initial interceptor state and timestamped target/camera observations |
 | `aegis.observation-policy-replay.v1` | Observation-policy A/B replay | Recording identity, counterfactual outcomes, budgets, confidence, and raw latency distributions |
+| `aegis.observation-policy-campaign.v1` | Paired observation-policy campaign | Multi-recording aggregates, paired deltas, acceptance gates, and variant recommendations |
 
 ## Tactical UDP
 
