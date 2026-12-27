@@ -76,6 +76,20 @@ def test_temporal_decay_rewards_freshness_and_decays_confidence():
     assert policy.confidence(frames[0], 1.0) == pytest.approx(math.exp(-1.0))
 
 
+def test_hybrid_combines_freshness_anchors_and_salience():
+    frames = tuple(
+        ObservationFrame(index, float(index), "eo", motion_score=5.0 if index == 4 else 0.0)
+        for index in range(9)
+    )
+    policy = ObservationPolicy(frame_budget=4, sampling_strategy="hybrid")
+    first = policy.select(frames)
+    second = policy.select(frames)
+    assert first == second
+    assert len(first.frames) == 4
+    assert first.tokens_used == 4
+    assert {0, 4, 8} <= {frame.index for frame in first.frames}
+
+
 def test_empty_sequence_is_allowed():
     selection = ObservationPolicy().select(())
     assert selection.frames == ()
@@ -93,12 +107,18 @@ def test_invalid_configuration_and_frames_fail_closed():
         ObservationPolicy(token_budget=0)
     with pytest.raises(ValueError, match="temporal_decay"):
         ObservationPolicy(temporal_decay_s=0.0)
+    with pytest.raises(ValueError, match="camera_weights"):
+        ObservationPolicy(camera_weights={})
+    with pytest.raises(ValueError, match="frame index"):
+        ObservationFrame(True, 0.0, "eo")
     with pytest.raises(ValueError, match="token_cost"):
         ObservationFrame(0, 0.0, "eo", token_cost=1.5)
     with pytest.raises(ValueError, match="quality"):
         ObservationFrame(0, 0.0, "eo", quality=2.0)
     with pytest.raises(ValueError, match="no weight"):
         ObservationPolicy().select(_frames(1, camera="infrared"))
+    with pytest.raises(ValueError, match="no weight"):
+        ObservationPolicy().confidence(ObservationFrame(0, 0.0, "infrared"), 0.0)
 
 
 def test_duplicate_and_reversed_sequences_are_rejected():

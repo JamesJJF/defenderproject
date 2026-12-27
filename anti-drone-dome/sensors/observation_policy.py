@@ -2,7 +2,9 @@
 
 The policy selects recorded observations; it does not control cameras, guidance,
 or mission commit. ``all`` mode deliberately bypasses budgets. ``budgeted`` mode
-enforces both frame and token limits with uniform or salience-based sampling.
+enforces both frame and token limits with uniform, salience, or hybrid sampling.
+Hybrid reserves half the frame budget for uniform freshness anchors, then fills
+the remaining slots by salience.
 """
 
 from __future__ import annotations
@@ -23,8 +25,8 @@ class ObservationFrame:
     quality: float = 1.0
 
     def __post_init__(self):
-        if self.index < 0:
-            raise ValueError("frame index must be non-negative")
+        if isinstance(self.index, bool) or not isinstance(self.index, int) or self.index < 0:
+            raise ValueError("frame index must be a non-negative integer")
         if not math.isfinite(self.timestamp_s) or self.timestamp_s < 0.0:
             raise ValueError("frame timestamp must be finite and non-negative")
         if not self.camera_id:
@@ -62,15 +64,15 @@ class ObservationPolicy:
     ):
         if mode not in {"all", "budgeted"}:
             raise ValueError("mode must be 'all' or 'budgeted'")
-        if sampling_strategy not in {"uniform", "salience"}:
-            raise ValueError("sampling_strategy must be 'uniform' or 'salience'")
+        if sampling_strategy not in {"uniform", "salience", "hybrid"}:
+            raise ValueError("sampling_strategy must be 'uniform', 'salience', or 'hybrid'")
         if isinstance(frame_budget, bool) or not isinstance(frame_budget, int) or frame_budget <= 0:
             raise ValueError("frame_budget must be a positive integer")
         if isinstance(token_budget, bool) or not isinstance(token_budget, int) or token_budget <= 0:
             raise ValueError("token_budget must be a positive integer")
         if not math.isfinite(temporal_decay_s) or temporal_decay_s <= 0.0:
             raise ValueError("temporal_decay_s must be finite and positive")
-        weights = dict(camera_weights or {"eo": 1.0})
+        weights = dict(camera_weights if camera_weights is not None else {"eo": 1.0})
         if not weights or any(not name for name in weights):
             raise ValueError("camera_weights must contain named cameras")
         if any(not math.isfinite(value) or value <= 0.0 for value in weights.values()):
@@ -109,8 +111,10 @@ class ObservationPolicy:
 
         if self.sampling_strategy == "uniform":
             candidates = self._uniform_candidates(frames)
-        else:
+        elif self.sampling_strategy == "salience":
             candidates = self._salience_candidates(frames)
+        else:
+            candidates = self._hybrid_candidates(frames)
         selected = []
         tokens_used = 0
         for frame in candidates:
@@ -123,8 +127,8 @@ class ObservationPolicy:
             sum(frame.token_cost for frame in selected),
         )
 
-    def _uniform_candidates(self, frames):
-        count = min(self.frame_budget, len(frames))
+    def _uniform_candidates(self, frames, count=None):
+        count = min(self.frame_budget if count is None else count, len(frames))
         if count == len(frames):
             return list(frames)
         if count == 1:
@@ -134,6 +138,19 @@ class ObservationPolicy:
             for step in range(count)
         })
         return [frames[index] for index in indices]
+
+    def _hybrid_candidates(self, frames):
+        budget = min(self.frame_budget, len(frames))
+        anchors = self._uniform_candidates(frames, (budget + 1) // 2)
+        ordered = list(anchors)
+        selected_indices = {frame.index for frame in anchors}
+        for frame in self._salience_candidates(frames):
+            if len(ordered) >= budget:
+                break
+            if frame.index not in selected_indices:
+                ordered.append(frame)
+                selected_indices.add(frame.index)
+        return ordered
 
     def _salience_candidates(self, frames):
         remaining = set(range(len(frames)))
@@ -149,7 +166,7 @@ class ObservationPolicy:
                     1.0
                     if previous is None
                     else 1.0 - math.exp(
-                        -(frame.timestamp_s - previous) / self.temporal_decay_s
+                        -abs(frame.timestamp_s - previous) / self.temporal_decay_s
                     )
                 )
                 priority = self.camera_weights[frame.camera_id] * (
@@ -170,6 +187,8 @@ class ObservationPolicy:
         """Return camera-weighted quality after exponential temporal decay."""
         if not math.isfinite(now_s) or now_s < frame.timestamp_s:
             raise ValueError("confidence time must be finite and not precede the frame")
+        if frame.camera_id not in self.camera_weights:
+            raise ValueError(f"no weight configured for camera {frame.camera_id!r}")
         age_s = now_s - frame.timestamp_s
         weighted_quality = min(
             1.0,
