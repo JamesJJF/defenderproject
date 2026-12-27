@@ -80,3 +80,14 @@ def test_recording_failure_does_not_reuse_network_sequence():
     assert publisher._sequence == 2
     sequences = [json.loads(payload)["sequence"] for payload in publisher._socket.payloads]
     assert sequences == [0, 1]
+
+
+def test_publisher_assigns_unique_mission_ids():
+    first = TacticalUdpPublisher(UdpEndpoint("127.0.0.1", 49000))
+    second = TacticalUdpPublisher(UdpEndpoint("127.0.0.1", 49000))
+    try:
+        assert first.mission_id != second.mission_id
+        assert len(first.mission_id) == 32
+    finally:
+        first.close()
+        second.close()

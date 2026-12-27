@@ -47,7 +47,7 @@ def _enu_from_geodetic(origin, latitude, longitude, altitude):
     return east, north, up
 
 
-def _valid_packet(sequence=0, mission_time_s=0.0, interceptor=True):
+def _valid_packet(sequence=0, mission_time_s=0.0, interceptor=True, mission_id=None):
     packet = {
         "schema": "aegis.tactical.v1",
         "sequence": sequence,
@@ -91,6 +91,8 @@ def _valid_packet(sequence=0, mission_time_s=0.0, interceptor=True):
         },
         "predicted_intercept_enu_m": [600.0, -400.0, 175.0],
     }
+    if mission_id is not None:
+        packet["mission_id"] = mission_id
     return packet
 
 
@@ -194,11 +196,30 @@ def test_process_datagram_rejects_stale_sequence():
 
 def test_process_datagram_accepts_explicit_new_mission_epoch():
     bridge = _bridge()
-    bridge.process_datagram(encode_tactical_packet(_valid_packet(5, 5.0)))
-    restarted = bridge.process_datagram(encode_tactical_packet(_valid_packet(0, 0.0)))
+    bridge.process_datagram(encode_tactical_packet(_valid_packet(5, 5.0, mission_id="mission-a")))
+    restarted = bridge.process_datagram(
+        encode_tactical_packet(_valid_packet(0, 0.0, mission_id="mission-b"))
+    )
     assert restarted is not None
     assert restarted["sequence"] == 0
+    assert restarted["mission_id"] == "mission-b"
     assert bridge.stats.rejected == 0
+
+    # An older mission cannot reappear after the epoch changes.
+    assert bridge.process_datagram(
+        encode_tactical_packet(_valid_packet(6, 6.0, mission_id="mission-a"))
+    ) is None
+    assert bridge.stats.rejected == 1
+    # Unidentified packets cannot bypass an identified epoch either.
+    assert bridge.process_datagram(encode_tactical_packet(_valid_packet(1, 1.0))) is None
+    assert bridge.stats.rejected == 2
+
+
+def test_process_datagram_rejects_time_only_restart():
+    bridge = _bridge()
+    bridge.process_datagram(encode_tactical_packet(_valid_packet(5, 5.0)))
+    assert bridge.process_datagram(encode_tactical_packet(_valid_packet(0, 0.0))) is None
+    assert bridge.stats.rejected == 1
 
 
 def test_process_datagram_counts_upstream_gaps():

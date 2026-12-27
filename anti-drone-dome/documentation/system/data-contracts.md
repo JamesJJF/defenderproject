@@ -89,6 +89,12 @@ UDP is intentionally lightweight and unordered. Consumers must reject malformed
 packets, monitor sequence gaps, and treat stale state as unavailable rather
 than extrapolating indefinitely.
 
+Publishers include a unique `mission_id` (up to 64 characters) in each tactical
+packet. A new, previously unseen mission ID starts a fresh sequence epoch;
+returning to an older ID or omitting the ID after an identified epoch is rejected.
+Legacy recordings without mission IDs remain valid but are accepted only with
+strictly increasing sequence and mission time—time-only restarts are not accepted.
+
 The canonical schema is
 [`aegis.tactical.v1.schema.json`](../schemas/aegis.tactical.v1.schema.json).
 The current geodetic coordinates are explicitly marked as placeholders and must
