@@ -29,7 +29,7 @@ def _target(target_id, position, threat_level="MEDIUM"):
     }
 
 
-def _radar(noise_std=0.0, max_coast_s=0.1):
+def _radar(noise_std=0.0, max_coast_s=0.1, dwell_steps=1):
     return MultiTargetRadar(
         station_pos=(0.0, 0.0, 0.0),
         max_range=500.0,
@@ -38,6 +38,7 @@ def _radar(noise_std=0.0, max_coast_s=0.1):
         seed=17,
         dt=0.05,
         max_coast_s=max_coast_s,
+        dwell_steps=dwell_steps,
     )
 
 
@@ -80,6 +81,34 @@ def test_missing_measurements_coast_then_expire():
     assert not second_coast[0]["detected"]
     assert second_coast[0]["previous_time_s"] == 0.0
     assert radar.scan_many([], timestamp_s=0.15) == []
+
+
+def test_held_dwell_measurements_coast_without_refreshing_age():
+    radar = _radar(max_coast_s=1.0, dwell_steps=2)
+    first = radar.scan_many(
+        [_target("thr-a", (100.0, 0.0, 20.0))], timestamp_s=0.0
+    )[0]
+    held = radar.scan_many(
+        [_target("thr-a", (101.0, 0.0, 20.0))], timestamp_s=0.05
+    )[0]
+
+    assert first["detected"]
+    assert not held["detected"]
+    assert held["coasted"]
+    assert held["measurement_time_s"] == first["measurement_time_s"] == 0.0
+    assert held["previous_time_s"] == 0.0
+    assert held["projected_to_time_s"] == 0.05
+    assert held["track_age_s"] == 0.05
+    assert held["position_estimate"] == first["position_estimate"]
+
+    fresh = radar.scan_many(
+        [_target("thr-a", (102.0, 0.0, 20.0))], timestamp_s=0.10
+    )[0]
+    assert fresh["detected"]
+    assert not fresh["coasted"]
+    assert fresh["measurement_time_s"] == 0.10
+    assert fresh["track_age_s"] == 0.0
+    assert fresh["position_estimate"] == (102.0, 0.0, 20.0)
 
 
 def test_channel_filter_uses_the_outer_simulation_timestep():
