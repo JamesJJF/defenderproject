@@ -4,6 +4,9 @@
 **Target:** ARK Jetson PAB carrier + Orin NX 16 GB + ARKV6X, PX4 v1.18
 **Status:** host implementation and proposed acceptance gates. No Orin, board, or flight result is claimed.
 
+For the versioned SM87 manual procedure, see the
+[Orin SM87 HITL acceptance runbook](orin-sm87-hitl-acceptance.md).
+
 ## 1. Required architecture
 
 Use one producer and one worker per processing stage. Each stage has one pending
