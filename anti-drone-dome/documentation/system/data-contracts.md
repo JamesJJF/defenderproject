@@ -34,6 +34,8 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.measurement-queue-stats.v1` | Measurement queue | Accepted, completed, superseded, stale, close-drop, sequence/depth, age-budget, error, and timing counters |
 | `aegis.measurement-queue-benchmark.v1` | Queue A/B benchmark | Synchronous, paced, and burst timing plus exact work/drop counts |
 | `aegis.burst-denoise-benchmark.v1` | Burst denoising A/B benchmark | Synthetic-burst MSE, alignment metadata, and host timing distributions |
+| `aegis.observation-recording.v1` | Offline observation replay | Initial interceptor state and timestamped target/camera observations |
+| `aegis.observation-policy-replay.v1` | Observation-policy A/B replay | Recording identity, counterfactual outcomes, budgets, confidence, and raw latency distributions |
 
 ## Tactical UDP
 
