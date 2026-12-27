@@ -102,6 +102,7 @@ nav:
       - Regression campaign: validation/regression-campaign.md
       - Hardware readiness: validation/hardware-readiness.md
       - Orin queue and timing: validation/orin-queue-timing-acceptance.md
+      - Orin SM87 HITL runbook: validation/orin-sm87-hitl-acceptance.md
       - Burst denoising prototype: validation/burst-denoising.md
       - Transport integrity prototype: validation/transport-integrity.md
       - Observation and A* prototypes: validation/observation-navigation-prototypes.md
