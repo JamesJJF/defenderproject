@@ -6,14 +6,17 @@ import json
 import math
 import os
 import socket
+import threading
 import time
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
 
 SCHEMA = "aegis.tactical.v1"
+RECORDING_WRITER_STATS_SCHEMA = "aegis.recording-writer-stats.v1"
 MAX_UDP_PAYLOAD = 65_507
 
 
@@ -147,6 +150,118 @@ def _open_unique_recording(path: Path):
     raise FileExistsError(f"no unused tactical recording path available for {path}")
 
 
+class BoundedRecordingWriter:
+    """Write records on one bounded worker with explicit loss and failure state."""
+
+    def __init__(self, path, *, capacity=128, stream=None, on_write=None):
+        if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity <= 0:
+            raise ValueError("recording writer capacity must be a positive integer")
+        if stream is None:
+            _path, stream = _open_unique_recording(Path(path))
+        self._stream = stream
+        self._on_write = on_write
+        self._capacity = capacity
+        self._queue = deque()
+        self._condition = threading.Condition()
+        self._closed = False
+        self._error = None
+        self.submitted = 0
+        self.written = 0
+        self.dropped_on_full = 0
+        self.dropped_on_error = 0
+        self._worker = threading.Thread(
+            target=self._run,
+            name="tactical-recording-writer",
+            daemon=True,
+        )
+        self._worker.start()
+
+    def submit(self, payload):
+        """Submit bytes without blocking; return False only for a full queue."""
+        if not isinstance(payload, bytes):
+            raise TypeError("recording payload must be bytes")
+        with self._condition:
+            if self._error is not None:
+                raise OSError(self._error)
+            if self._closed:
+                raise RuntimeError("recording writer is closed")
+            self.submitted += 1
+            if len(self._queue) >= self._capacity:
+                self.dropped_on_full += 1
+                return False
+            self._queue.append(payload)
+            self._condition.notify_all()
+            return True
+
+    def _run(self):
+        while True:
+            with self._condition:
+                while not self._queue and not self._closed:
+                    self._condition.wait()
+                if not self._queue and self._closed:
+                    return
+                payload = self._queue.popleft()
+            try:
+                written = self._stream.write(payload)
+                if written is not None and written != len(payload):
+                    raise OSError(
+                        f"short capture write: {written} of {len(payload)} bytes"
+                    )
+                self._stream.flush()
+                if self._on_write is not None:
+                    self._on_write()
+            except Exception as exc:
+                with self._condition:
+                    self._error = f"{type(exc).__name__}: {exc}"
+                    self.dropped_on_error += 1 + len(self._queue)
+                    self._queue.clear()
+                    self._closed = True
+                    self._condition.notify_all()
+                return
+            with self._condition:
+                self.written += 1
+                self._condition.notify_all()
+
+    def close(self, timeout_s=5.0):
+        """Drain accepted records, close the stream, and surface any failure."""
+        if not math.isfinite(timeout_s) or timeout_s <= 0.0:
+            raise ValueError("close timeout must be finite and positive")
+        with self._condition:
+            if not self._closed:
+                self._closed = True
+                self._condition.notify_all()
+        self._worker.join(timeout_s)
+        if self._worker.is_alive():
+            raise TimeoutError("recording writer did not drain before timeout")
+        try:
+            if self._error is not None:
+                raise OSError(self._error)
+        finally:
+            self._stream.close()
+
+    def stats(self):
+        with self._condition:
+            complete = (
+                self._closed
+                and not self._worker.is_alive()
+                and self._error is None
+                and self.written == self.submitted - self.dropped_on_full - self.dropped_on_error
+            )
+            return {
+                "schema": RECORDING_WRITER_STATS_SCHEMA,
+                "submitted": self.submitted,
+                "written": self.written,
+                "dropped_on_full": self.dropped_on_full,
+                "dropped_on_error": self.dropped_on_error,
+                "error": self._error,
+                "queue_depth": len(self._queue),
+                "capacity": self._capacity,
+                "closed": self._closed,
+                "worker_alive": self._worker.is_alive(),
+                "complete": complete,
+            }
+
+
 class TacticalSequenceTracker:
     """Reject duplicate/out-of-order packets and report sequence gaps."""
 
@@ -214,6 +329,7 @@ class TacticalUdpPublisher:
         *,
         recording_path: str | os.PathLike | None = None,
         mission_id: str | None = None,
+        recording_queue_size: int = 128,
     ):
         self.endpoint = endpoint
         self.mission_id = uuid.uuid4().hex if mission_id is None else mission_id
@@ -229,7 +345,12 @@ class TacticalUdpPublisher:
         if recording_path is not None:
             path = Path(recording_path)
             path.parent.mkdir(parents=True, exist_ok=True)
-            self.recording_path, self._recording = _open_unique_recording(path)
+            self.recording_path, stream = _open_unique_recording(path)
+            self._recording = BoundedRecordingWriter(
+                self.recording_path,
+                capacity=recording_queue_size,
+                stream=stream,
+            )
         try:
             self._socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         except OSError:
@@ -244,8 +365,13 @@ class TacticalUdpPublisher:
         value: str,
         *,
         recording_path: str | os.PathLike | None = None,
+        recording_queue_size: int = 128,
     ) -> "TacticalUdpPublisher":
-        return cls(UdpEndpoint.parse(value), recording_path=recording_path)
+        return cls(
+            UdpEndpoint.parse(value),
+            recording_path=recording_path,
+            recording_queue_size=recording_queue_size,
+        )
 
     def publish(self, state: dict) -> dict:
         packet = {
@@ -262,8 +388,7 @@ class TacticalUdpPublisher:
         # failures must not reuse that sequence on a later packet.
         self._sequence += 1
         if self._recording is not None:
-            self._recording.write(payload + b"\n")
-            self._recording.flush()
+            self._recording.submit(payload + b"\n")
         return packet
 
     def close(self) -> None:

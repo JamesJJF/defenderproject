@@ -40,6 +40,7 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.capture-dwell.v1` | Scheduled capture framing | Sequence, scheduled/actual capture times, clock domain, lateness, samples, and dwell duration |
 | `aegis.transport-integrity-stats.v1` | Streaming transport parser | CRC, resynchronization, late/missing/dropped/truncated frame and byte counters |
 | `aegis.geodetic-conversion-benchmark.v1` | Geodetic conversion benchmark | Exact parity and host conversion timing distributions |
+| `aegis.recording-writer-stats.v1` | Bounded asynchronous recording writer | Submitted/written records, queue capacity/depth, full/error drops, completion, and worker state |
 
 ## Tactical UDP
 
