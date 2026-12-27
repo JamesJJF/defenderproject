@@ -37,6 +37,8 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.observation-recording.v1` | Offline observation replay | Initial interceptor state and timestamped target/camera observations |
 | `aegis.observation-policy-replay.v1` | Observation-policy A/B replay | Recording identity, counterfactual outcomes, budgets, confidence, and raw latency distributions |
 | `aegis.observation-policy-campaign.v1` | Paired observation-policy campaign | Multi-recording aggregates, paired deltas, acceptance gates, and variant recommendations |
+| `aegis.capture-dwell.v1` | Scheduled capture framing | Sequence, scheduled/actual capture times, clock domain, lateness, samples, and dwell duration |
+| `aegis.transport-integrity-stats.v1` | Streaming transport parser | CRC, resynchronization, late/missing/dropped/truncated frame and byte counters |
 
 ## Tactical UDP
 
