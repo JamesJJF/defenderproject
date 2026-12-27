@@ -61,7 +61,8 @@ Record at the end of every run and whenever a defect occurs:
 - `submitted`, `accepted`, `completed`, `completion_rate`
 - `dropped_superseded`, `dropped_stale_capture`, `dropped_stale_queue`
 - `dropped_on_close`, `results_superseded`, `stale_rate`
-- `errors`, `last_error`, `pending`, `active`, `closed`, `worker_alive`
+- `errors`, `last_error`, `last_sequence`, `queue_depth`
+- `max_queue_age_s`, `max_capture_age_s`, `pending`, `active`, `closed`, `worker_alive`
 - `max_queue_wait_ms`, `max_processing_ms`
 
 Also preserve p50/p95/p99/max for queue wait, processing, end-to-end latency,

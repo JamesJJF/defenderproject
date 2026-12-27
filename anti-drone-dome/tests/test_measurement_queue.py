@@ -60,6 +60,8 @@ def test_completion_preserves_payload_and_monotonic_timing():
     assert completion.to_dict()["schema"] == "aegis.measurement-timing.v1"
     assert completion.to_dict()["stage"] == "measurement"
     assert queue.stats()["completion_rate"] == 1.0
+    assert queue.stats()["last_sequence"] == 0
+    assert queue.stats()["queue_depth"] == 0
     assert queue.close()
 
 
@@ -119,6 +121,24 @@ def test_completion_hook_observes_every_processed_item():
     release.set()
     assert queue.wait_until_idle(1.0)
     assert [completion.result for completion in observed] == ["first", "second"]
+    assert queue.close()
+
+
+def test_idle_waits_for_completion_hook_to_finish():
+    callback_started = threading.Event()
+    release_callback = threading.Event()
+
+    def observe(_completion):
+        callback_started.set()
+        assert release_callback.wait(1.0)
+
+    queue = LatestMeasurementQueue(lambda payload: payload, on_complete=observe)
+    queue.submit("work", sequence=0, capture_time_s=0.0, capture_clock="test")
+    assert callback_started.wait(1.0)
+    assert not queue.wait_until_idle(timeout_s=0.001)
+    release_callback.set()
+    assert queue.wait_until_idle(timeout_s=1.0)
+    assert queue.poll(timeout_s=0.01).result == "work"
     assert queue.close()
 
 

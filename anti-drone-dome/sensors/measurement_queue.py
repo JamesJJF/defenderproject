@@ -225,6 +225,10 @@ class LatestMeasurementQueue:
                 "results_superseded": self._results_superseded,
                 "errors": self._errors,
                 "last_error": self._last_error,
+                "last_sequence": self._last_sequence,
+                "queue_depth": int(self._pending is not None) + int(self._active is not None),
+                "max_queue_age_s": self._max_queue_age_s,
+                "max_capture_age_s": self._max_capture_age_s,
                 "pending": self._pending is not None,
                 "active": self._active is not None,
                 "closed": self._closed,
@@ -283,14 +287,6 @@ class LatestMeasurementQueue:
                 processing_ms=processing_ms,
                 end_to_end_ms=end_to_end_ms,
             )
-            with self._condition:
-                if self._completed is not None:
-                    self._results_superseded += 1
-                self._completed = completion
-                self._completed_count += 1
-                self._max_processing_ms = max(self._max_processing_ms, processing_ms)
-                self._active = None
-                self._condition.notify_all()
             if self._on_complete is not None:
                 try:
                     self._on_complete(completion)
@@ -299,6 +295,16 @@ class LatestMeasurementQueue:
                         self._errors += 1
                         self._last_error = f"{type(exc).__name__}: {exc}"
                         self._condition.notify_all()
+            # Completion hooks finish before the result becomes visible or the
+            # worker is considered idle, so evidence recording cannot be cut short.
+            with self._condition:
+                if self._completed is not None:
+                    self._results_superseded += 1
+                self._completed = completion
+                self._completed_count += 1
+                self._max_processing_ms = max(self._max_processing_ms, processing_ms)
+                self._active = None
+                self._condition.notify_all()
 
 
 class QueuedMultiTargetRadar:
