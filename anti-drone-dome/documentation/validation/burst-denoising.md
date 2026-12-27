@@ -11,12 +11,13 @@ The implementation:
 
 1. selects the sharpest of the first three frames with trimmed gradient energy,
    preferring the earliest frame when scores are within five percent;
-2. estimates integer `(dy, dx)` translations using Hann-windowed FFT phase
-   correlation, falling back to zero shift when alignment does not reduce robust
-   residual error;
-3. excludes wrapped pixels with valid-overlap masks; and
-4. merges frames with Cauchy weights derived from a MAD residual scale to reduce
-   noise and suppress localized temporal outliers.
+2. estimates integer `(dy, dx)` translations using cached, vectorized
+   Hann-windowed FFT phase correlation, then selects among the four strongest
+   peaks and zero shift by mean absolute overlap residual;
+3. excludes wrapped pixels with valid-overlap masks and reports their mean
+   per-frame overlap as `valid_fraction`; and
+4. merges frames with Cauchy weights derived from a valid-overlap MAD residual
+   scale to reduce noise and suppress localized temporal outliers.
 
 ## Regression and A/B evidence
 
@@ -44,7 +45,8 @@ frame's coordinates.
 
 Acceptance for this prototype requires all nine regressions to pass and the
 benchmark to retain its seed, input shifts, estimated shifts, reference index,
-and method-level quality/timing results. A plain mean can outperform robust
+and method-level quality/timing results. The report also records host platform,
+Python, and NumPy versions for provenance. A plain mean can outperform robust
 merging for stationary Gaussian noise; the prototype's intended value is
 alignment and outlier suppression, not superiority in every noise model.
 

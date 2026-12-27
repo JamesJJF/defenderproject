@@ -8,6 +8,7 @@ and are not camera-ISP, target-hardware, real-time, or flight-performance claims
 import argparse
 import json
 import math
+import platform
 import sys
 import time
 from pathlib import Path
@@ -116,8 +117,8 @@ def main():
         parser.error("height, width, frames, and repetitions must be positive")
     if args.height < 24 or args.width < 24:
         parser.error("height and width must be at least 24")
-    if not 1 <= args.frames <= 32:
-        parser.error("frames must be between 1 and 32")
+    if not 2 <= args.frames <= 32:
+        parser.error("frames must be between 2 and 32 for ghost-case coverage")
     if not math.isfinite(args.noise_std) or args.noise_std <= 0.0:
         parser.error("noise standard deviation must be finite and positive")
 
@@ -142,6 +143,11 @@ def main():
         "frames": args.frames,
         "noise_std": args.noise_std,
         "repetitions": args.repetitions,
+        "host": {
+            "platform": platform.platform(),
+            "python_version": platform.python_version(),
+            "numpy_version": np.__version__,
+        },
         "cases": cases,
         "interpretation": (
             "Host-only synthetic A/B evidence. The naive mean is intentionally "

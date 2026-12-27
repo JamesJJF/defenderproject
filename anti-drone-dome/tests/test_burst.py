@@ -8,7 +8,7 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from sensors.burst import _align, merge_burst
+from sensors.burst import _align, _overlap_slices, merge_burst
 
 
 def _scene(height=64, width=64):
@@ -28,6 +28,11 @@ def test_identical_frames_are_preserved():
     assert result.valid_fraction == 1.0
     assert result.image.dtype == np.float32
 
+    single = merge_burst(scene[None])
+    np.testing.assert_array_equal(single.image, scene)
+    assert single.shifts == ((0, 0),)
+    assert single.valid_fraction == 1.0
+
 
 def test_integer_translation_is_recovered_and_aligned():
     scene = _scene()
@@ -35,12 +40,13 @@ def test_integer_translation_is_recovered_and_aligned():
     result = merge_burst(np.stack([scene, shifted]))
     assert result.shifts[1] == (3, 2)
     np.testing.assert_allclose(result.image, scene, atol=1e-4)
+    assert 0.95 < result.valid_fraction < 1.0
 
 
 def test_noisy_integer_translations_are_recovered():
     rng = np.random.default_rng(19)
     scene = _scene()
-    translations = ((0, 0), (3, 2), (-2, 1))
+    translations = ((0, 0), (3, 2), (-2, 1), (1, -1))
     frames = np.stack([
         np.roll(scene + rng.normal(0.0, 8.0, scene.shape), shift, axis=(0, 1))
         for shift in translations
@@ -56,6 +62,7 @@ def test_noisy_integer_translations_are_recovered():
     single_mse = np.mean((frames[result.reference_index] - reference_clean) ** 2)
     merged_mse = np.mean((result.image - reference_clean) ** 2)
     assert merged_mse < single_mse / 2.0
+    assert merged_mse < 20.0
 
 
 def test_sharpest_of_first_three_is_the_reference():
@@ -119,6 +126,18 @@ def test_wraparound_is_excluded_from_weights():
     assert float(np.sum(valid)) == 0.0
     assert np.isfinite(aligned).all()
 
+    for dy, dx in ((3, 2), (-3, -2), (64, 64), (-64, -64)):
+        aligned, valid = _align(scene, dy, dx)
+        ref_y, ref_x, cand_y, cand_x = _overlap_slices(scene.shape, dy, dx)
+        if np.any(valid > 0.0):
+            actual = (aligned - scene)[valid > 0.0]
+            expected = (
+                scene[cand_y, cand_x] - scene[ref_y, ref_x]
+            ).ravel()
+            np.testing.assert_array_equal(actual, expected)
+        else:
+            assert ref_y.start >= ref_y.stop or ref_x.start >= ref_x.stop
+
 
 def test_invalid_inputs_fail_closed():
     scene = _scene()
@@ -128,5 +147,10 @@ def test_invalid_inputs_fail_closed():
         merge_burst(scene)
     with pytest.raises(ValueError, match="spatial detail"):
         merge_burst(np.zeros((2, 16, 16), dtype=np.float32))
+    constant_rgb = np.zeros((2, 3, 16, 16), dtype=np.float32)
+    constant_rgb[:, 1] = 1.0
+    constant_rgb[:, 2] = 2.0
+    with pytest.raises(ValueError, match="spatial detail"):
+        merge_burst(constant_rgb)
     with pytest.raises(ValueError, match="between 1 and 32"):
         merge_burst(np.zeros((33, 16, 16), dtype=np.float32))
