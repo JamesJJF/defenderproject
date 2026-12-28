@@ -22,6 +22,10 @@ Target configuration:
 | Power, thermal, endurance | 60 min nominal and loaded capture | **Unmeasured** |
 | Actuation | Disabled; props removed; no arm/offboard/setpoint commands | Required |
 
+The versioned contract is `hardware_profiles/blue_rev3.json`. It is read-only,
+marks physical and compute values as design placeholders, and requires the site,
+calibration, and evidence-package gates below before any execution is considered.
+
 Use a production-intent power mode selected by the responsible operator. Do not
 switch to MAXN merely to obtain a better number. NVIDIA states that
 `jetson_clocks` fixes static maximum CPU/GPU/EMC frequencies within the selected
@@ -150,7 +154,7 @@ python -m mkdocs build --strict -d "$OUT/mkdocs-site" | tee "$OUT/mkdocs.txt"
 python -m pip wheel . --no-deps --wheel-dir "$OUT/wheel" | tee "$OUT/wheel.txt"
 ```
 
-Acceptance requires **367 tests to pass**, zero warning-as-error failures, no
+Acceptance requires **388 tests to pass**, zero warning-as-error failures, no
 broken requirements, a strict documentation build, and a successful isolated
 wheel build. Recount if a later commit changes the suite.
 

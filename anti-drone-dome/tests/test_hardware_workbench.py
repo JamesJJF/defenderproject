@@ -50,6 +50,50 @@ def test_reference_and_readonly_profiles_enforce_safe_defaults():
         validate_hardware_profile(unsafe)
 
 
+def test_blue_rev3_profile_preserves_design_and_safety_boundaries():
+    profile = load_hardware_profile(
+        os.path.join(ROOT, "hardware_profiles", "blue_rev3.json")
+    )
+    assert profile.mode == "hardware_readonly"
+    assert profile.protocol == "mavlink"
+    assert not profile.actuation_enabled
+    assert profile.data["autopilot"]["offboard_commands_enabled"] is False
+    assert profile.data["vehicle"]["evidence"]["status"] == "design-placeholder"
+    assert profile.data["compute"]["evidence"]["status"] == "design-placeholder"
+    assert profile.summary()["compute"]["memory_gb"] == 16
+    assert profile.data["acceptance"]["current_stage"] == "bench-pending"
+    assert profile.data["acceptance"]["evidence_status"] == "not-run"
+    assert profile.data["acceptance"]["hardware_actuation_authorized"] is False
+    assert profile.data["safety"]["physical_execution_allowed"] is False
+    assert {
+        "manifest.json",
+        "environment.json",
+        "calibration.json",
+        "raw/",
+        "metrics.json",
+        "result.json",
+        "defects.json",
+    } == set(profile.data["acceptance"]["required_evidence"])
+
+    unsafe = json.loads(json.dumps(profile.data))
+    unsafe["safety"]["actuation_enabled"] = True
+    with pytest.raises(ValueError, match="cannot enable actuation"):
+        validate_hardware_profile(unsafe)
+
+
+def test_blue_rev3_readiness_remains_blocked_by_site_and_calibration():
+    profile = load_hardware_profile(
+        os.path.join(ROOT, "hardware_profiles", "blue_rev3.json")
+    )
+    readiness = evaluate_readiness(profile)
+    by_id = {item["id"]: item for item in readiness}
+    assert by_id["actuation-safe-default"]["passed"]
+    assert by_id["hardware-endpoint"]["passed"]
+    assert not by_id["approved-test-site"]["passed"]
+    assert not by_id["sensor-calibration"]["passed"]
+    assert all(sensor["calibration_required"] for sensor in profile.data["sensors"])
+
+
 def test_pi_companion_profile_and_perception_contract_are_readonly():
     profile = load_hardware_profile(
         os.path.join(ROOT, "hardware_profiles", "raspberry_pi5_companion.json")
