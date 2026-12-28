@@ -51,6 +51,7 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.px4-transport-manifest.v1` | PX4 companion transport profile | Message-definition lock, localhost DDS isolation, per-topic rates, QoS, freshness budgets, and pending/measured metrics |
 | `aegis.px4-transport-validation.v1` | PX4 transport manifest validator | Topic counts, pending/measured evidence state, and offboard/actuation-disabled boundary |
 | `aegis.stereo-depth-ab.v1` | Standalone stereo-depth prototype | Raw/confidence-masked coverage, disparity/depth errors, invalid samples, and host-only timing |
+| `aegis.gate-policy-ab.v1` | Standalone gate-policy A/B | Age-only versus full gate decisions, hold/reset reasons, and no-actuation boundary |
 
 ## Tactical UDP
 
