@@ -76,11 +76,16 @@ def _validate_qos(topic, label):
     qos = _mapping(topic.get("qos"), f"{label}.qos")
     if qos.get("reliability") != "best_effort":
         raise ValueError(f"{label}.qos.reliability must match PX4 best_effort")
-    if qos.get("durability") not in {"volatile", "transient_local"}:
-        raise ValueError(f"{label}.qos.durability is incompatible with PX4")
+    expected_durability = (
+        "transient_local" if topic["direction"] == "px4_to_companion" else "volatile"
+    )
+    if qos.get("durability") != expected_durability:
+        raise ValueError(f"{label}.qos.durability must match PX4 {expected_durability}")
     if qos.get("history") != "keep_last":
         raise ValueError(f"{label}.qos.history must be keep_last")
-    _counter(qos, "depth", f"{label}.qos")
+    depth = _counter(qos, "depth", f"{label}.qos")
+    if topic["direction"] == "companion_to_px4" and depth == 0:
+        raise ValueError(f"{label}.qos.depth must be positive for companion publishers")
 
 
 def _validate_measurement(topic, label):

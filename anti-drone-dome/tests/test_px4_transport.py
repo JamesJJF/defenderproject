@@ -74,6 +74,30 @@ def test_reliable_qos_does_not_match_px4_defaults():
         validate_transport_manifest(document)
 
 
+def test_px4_publishers_allow_zero_depth_but_require_transient_local():
+    document = _document()
+    document["topics"][0]["qos"]["depth"] = 0
+    assert validate_transport_manifest(document)["valid"]
+
+    document["topics"][0]["qos"]["durability"] = "volatile"
+    with pytest.raises(ValueError, match="must match PX4 transient_local"):
+        validate_transport_manifest(document)
+
+
+def test_companion_publishers_require_volatile_positive_depth_qos():
+    document = _document()
+    topic = next(topic for topic in document["topics"] if topic["role"] == "offboard_mode")
+    topic["qos"]["depth"] = 0
+    with pytest.raises(ValueError, match="positive for companion publishers"):
+        validate_transport_manifest(document)
+
+    document = _document()
+    topic = next(topic for topic in document["topics"] if topic["role"] == "offboard_mode")
+    topic["qos"]["durability"] = "transient_local"
+    with pytest.raises(ValueError, match="must match PX4 volatile"):
+        validate_transport_manifest(document)
+
+
 def test_pending_topic_cannot_claim_measured_rates():
     document = _document()
     document["topics"][0]["measurement"]["update_rate_hz"] = 50.0

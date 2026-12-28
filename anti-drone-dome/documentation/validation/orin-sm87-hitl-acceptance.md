@@ -167,7 +167,7 @@ python -m mkdocs build --strict -d "$OUT/mkdocs-site" | tee "$OUT/mkdocs.txt"
 python -m pip wheel . --no-deps --wheel-dir "$OUT/wheel" | tee "$OUT/wheel.txt"
 ```
 
-Acceptance requires **408 tests to pass**, zero warning-as-error failures, no
+Acceptance requires **444 tests to pass** at baseline `43b911b8`; otherwise use the count recorded for the exact commit under test. Also require zero warning-as-error failures, no
 broken requirements, a strict documentation build, and a successful isolated
 wheel build. Recount if a later commit changes the suite.
 
