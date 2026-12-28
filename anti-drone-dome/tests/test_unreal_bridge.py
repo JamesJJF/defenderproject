@@ -186,6 +186,14 @@ def test_process_datagram_rejects_malformed_json():
     assert bridge.stats.rejected == 1
 
 
+@pytest.mark.parametrize("payload", [b"null", b"[]", b'"text"', b"1"])
+def test_process_datagram_rejects_non_object_json(payload):
+    bridge = _bridge()
+    assert bridge.process_datagram(payload) is None
+    assert bridge.stats.received == 1
+    assert bridge.stats.rejected == 1
+
+
 def test_process_datagram_rejects_stale_sequence():
     bridge = _bridge()
     bridge.process_datagram(encode_tactical_packet(_valid_packet(5, 5.0)))

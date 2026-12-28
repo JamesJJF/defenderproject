@@ -90,6 +90,16 @@ def test_hybrid_combines_freshness_anchors_and_salience():
     assert {0, 4, 8} <= {frame.index for frame in first.frames}
 
 
+def test_selection_is_timestamp_ordered_even_when_indices_are_not():
+    frames = (
+        ObservationFrame(9, 0.0, "eo"),
+        ObservationFrame(2, 1.0, "eo"),
+        ObservationFrame(7, 2.0, "eo"),
+    )
+    selection = ObservationPolicy(frame_budget=2).select(frames)
+    assert selection.frames == (frames[0], frames[2])
+
+
 def test_empty_sequence_is_allowed():
     selection = ObservationPolicy().select(())
     assert selection.frames == ()

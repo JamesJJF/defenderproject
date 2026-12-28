@@ -187,11 +187,13 @@ class StreamingFrameParser:
                     body[_HEADER.size:],
                 )
             except (KeyError, ValueError, TypeError):
-                self._resync(len(_MAGIC), bad=True)
+                # CRC is valid, so the declared frame boundary is trustworthy.
+                # Never scan this frame's payload for a new magic marker.
+                self._resync(frame_size, bad=True)
                 continue
             if self._last_sequence is not None:
                 if sequence <= self._last_sequence:
-                    self._resync(len(_MAGIC), bad=True)
+                    self._resync(frame_size, bad=True)
                     continue
                 self.missed_frames += sequence - self._last_sequence - 1
             self._last_sequence = sequence

@@ -67,6 +67,8 @@ def validate_swarm_packet(packet: dict) -> None:
         raise ValueError("interceptors must be a list")
     for idx, interceptor in enumerate(interceptors):
         label = f"interceptors[{idx}]"
+        if not isinstance(interceptor, dict):
+            raise ValueError(f"{label} must be an object")
         _require_str(interceptor.get("id"), f"{label}.id")
         _require_vector(interceptor.get("position_enu_m"), f"{label}.position_enu_m", 3)
         _require_vector(
@@ -83,6 +85,8 @@ def validate_swarm_packet(packet: dict) -> None:
         raise ValueError("threats must be a list")
     for idx, threat in enumerate(threats):
         label = f"threats[{idx}]"
+        if not isinstance(threat, dict):
+            raise ValueError(f"{label} must be an object")
         _require_str(threat.get("id"), f"{label}.id")
         _require_str(threat.get("type"), f"{label}.type")
         _require_vector(threat.get("position_enu_m"), f"{label}.position_enu_m", 3)
@@ -139,7 +143,12 @@ class SwarmTelemetryPublisher:
         return cls(UdpEndpoint.parse(value))
 
     def publish(self, body: dict) -> dict:
-        packet = {"schema": SCHEMA, "sequence": self._sequence, **body}
+        packet = {
+            **body,
+            # Transport identity and ordering belong to the publisher.
+            "schema": SCHEMA,
+            "sequence": self._sequence,
+        }
         payload = encode_swarm_packet(packet)
         self._socket.sendto(payload, (self.endpoint.host, self.endpoint.port))
         self._sequence += 1

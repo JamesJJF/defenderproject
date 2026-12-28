@@ -121,7 +121,7 @@ class ObservationPolicy:
             if tokens_used + frame.token_cost <= self.token_budget:
                 selected.append(frame)
                 tokens_used += frame.token_cost
-        selected.sort(key=lambda frame: frame.index)
+        selected.sort(key=lambda frame: (frame.timestamp_s, frame.index))
         return PolicySelection(
             tuple(selected),
             sum(frame.token_cost for frame in selected),
