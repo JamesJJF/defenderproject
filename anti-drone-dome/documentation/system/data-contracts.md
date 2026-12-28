@@ -50,6 +50,7 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.acceptance-evidence-validation.v1` | Offline evidence validator | Structural validity, consistent outcome, artifact counts, and no-actuation boundary |
 | `aegis.px4-transport-manifest.v1` | PX4 companion transport profile | Message-definition lock, localhost DDS isolation, per-topic rates, QoS, freshness budgets, and pending/measured metrics |
 | `aegis.px4-transport-validation.v1` | PX4 transport manifest validator | Topic counts, pending/measured evidence state, and offboard/actuation-disabled boundary |
+| `aegis.stereo-depth-ab.v1` | Standalone stereo-depth prototype | Raw/confidence-masked coverage, disparity/depth errors, invalid samples, and host-only timing |
 
 ## Tactical UDP
 
