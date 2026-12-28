@@ -58,13 +58,24 @@ class StereoDepthResult:
     texture_variance: np.ndarray
 
 
+def _window_sum(image: np.ndarray, radius: int) -> np.ndarray:
+    size = 2 * radius + 1
+    padded = np.pad(image, radius, mode="constant")
+    integral = np.pad(padded, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+    return (
+        integral[size:, size:]
+        - integral[:-size, size:]
+        - integral[size:, :-size]
+        + integral[:-size, :-size]
+    )
+
+
 def _window_mean(image: np.ndarray, radius: int) -> np.ndarray:
     if radius == 0:
         return image.astype(np.float64)
-    size = 2 * radius + 1
-    padded = np.pad(image, radius, mode="constant", constant_values=np.nan)
-    windows = np.lib.stride_tricks.sliding_window_view(padded, (size, size))
-    return np.nanmean(windows, axis=(-2, -1))
+    # Two summed-area tables preserve exact NaN-border semantics without a
+    # large stride-view: one for values, one for valid pixels per window.
+    return _window_sum(image, radius) / _window_sum(np.ones_like(image), radius)
 
 
 def _best_matches(left, right, max_disparity, radius, *, reverse):

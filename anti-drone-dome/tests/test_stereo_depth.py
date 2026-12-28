@@ -6,7 +6,28 @@ import numpy as np
 import pytest
 
 from prototypes.stereo_depth.benchmark import synthetic_pair
-from prototypes.stereo_depth.matcher import StereoConfig, estimate_depth, run_ab
+from prototypes.stereo_depth.matcher import StereoConfig, _window_mean, estimate_depth, run_ab
+
+
+def _reference_window_mean(image, radius):
+    if radius == 0:
+        return image.astype(np.float64)
+    size = 2 * radius + 1
+    padded = np.pad(image, radius, mode="constant", constant_values=np.nan)
+    windows = np.lib.stride_tricks.sliding_window_view(padded, (size, size))
+    return np.nanmean(windows, axis=(-2, -1))
+
+
+@pytest.mark.parametrize("radius", [0, 1, 2, 3])
+def test_window_mean_matches_reference(radius):
+    rng = np.random.default_rng(19)
+    image = rng.normal(size=(11, 13))
+    np.testing.assert_allclose(
+        _window_mean(image, radius),
+        _reference_window_mean(image, radius),
+        rtol=0.0,
+        atol=1e-12,
+    )
 
 
 def test_shifted_texture_recovers_disparity_depth_and_confidence():
