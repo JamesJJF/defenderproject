@@ -627,9 +627,12 @@ class MultiTargetRadar:
         if timestamp_s is None:
             self._time_s += self.dt
         else:
-            if not math.isfinite(float(timestamp_s)):
-                raise ValueError("timestamp_s must be finite")
-            self._time_s = float(timestamp_s)
+            timestamp_s = float(timestamp_s)
+            if not math.isfinite(timestamp_s) or timestamp_s < 0.0:
+                raise ValueError("timestamp_s must be finite and non-negative")
+            if timestamp_s < self._time_s:
+                raise ValueError("timestamp_s must not move backwards")
+            self._time_s = timestamp_s
         now = self._time_s
         detections = []
         for target in targets:

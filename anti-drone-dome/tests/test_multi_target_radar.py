@@ -5,6 +5,7 @@ import sys
 from dataclasses import replace
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -81,6 +82,19 @@ def test_missing_measurements_coast_then_expire():
     assert not second_coast[0]["detected"]
     assert second_coast[0]["previous_time_s"] == 0.0
     assert radar.scan_many([], timestamp_s=0.15) == []
+
+
+def test_multi_target_rejects_negative_timestamp():
+    radar = _radar()
+    with pytest.raises(ValueError, match="non-negative"):
+        radar.scan_many([], timestamp_s=-0.01)
+
+
+def test_multi_target_rejects_reversed_timestamp():
+    radar = _radar()
+    radar.scan_many([], timestamp_s=0.05)
+    with pytest.raises(ValueError, match="must not move backwards"):
+        radar.scan_many([], timestamp_s=0.04)
 
 
 def test_held_dwell_measurements_coast_without_refreshing_age():

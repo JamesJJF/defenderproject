@@ -131,6 +131,44 @@ def test_pi_companion_profile_and_perception_contract_are_readonly():
         )
 
 
+def _perception_kwargs():
+    return {
+        "sequence": 7,
+        "timestamp_ns": 123456789,
+        "frame_id": "camera_optical",
+        "image_size": (640, 480),
+        "detections": [{
+            "class_id": 0,
+            "label": "drone",
+            "confidence": 0.85,
+            "bbox_xyxy": [10, 20, 40, 60],
+        }],
+    }
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("sequence", 1.5),
+        ("sequence", True),
+        ("timestamp_ns", 2.5),
+        ("timestamp_ns", False),
+        ("image_size", (640.5, 480)),
+        ("class_id", 0.5),
+        ("frame_id", 123),
+        ("source", 456),
+    ],
+)
+def test_companion_packet_rejects_invalid_scalar_types(field, value):
+    kwargs = _perception_kwargs()
+    if field == "class_id":
+        kwargs["detections"][0][field] = value
+    else:
+        kwargs[field] = value
+    with pytest.raises(ValueError):
+        build_perception_packet(**kwargs)
+
+
 def test_vision_manifest_locks_and_verifies_exact_artifact(tmp_path):
     artifact = tmp_path / "detector.pt"
     artifact.write_bytes(b"deterministic-test-weights")
