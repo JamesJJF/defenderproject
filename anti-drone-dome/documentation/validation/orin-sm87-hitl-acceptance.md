@@ -47,6 +47,12 @@ Every run must retain:
 - memory, thread count, temperature, clocks, throttle state, and power rails;
 - configuration hash, seeds, repetition count, and all acceptance decisions.
 
+Validate the completed package with `python -m validation.acceptance_evidence "$OUT"`.
+The validator checks every required file and schema, calibration state, ordered
+latency percentiles, raw-log presence, threshold outcomes, and blocking defects.
+It never authorizes actuation; invalid structure or a non-PASS outcome must not be
+reported as acceptance.
+
 A failed threshold remains `FAIL`; do not remove it as an outlier without a
 documented defect and rerun. Host values are never presented as Orin values, and
 SITL values are never presented as HITL or flight values.
@@ -154,7 +160,7 @@ python -m mkdocs build --strict -d "$OUT/mkdocs-site" | tee "$OUT/mkdocs.txt"
 python -m pip wheel . --no-deps --wheel-dir "$OUT/wheel" | tee "$OUT/wheel.txt"
 ```
 
-Acceptance requires **388 tests to pass**, zero warning-as-error failures, no
+Acceptance requires **398 tests to pass**, zero warning-as-error failures, no
 broken requirements, a strict documentation build, and a successful isolated
 wheel build. Recount if a later commit changes the suite.
 

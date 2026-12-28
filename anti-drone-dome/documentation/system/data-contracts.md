@@ -41,6 +41,13 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.transport-integrity-stats.v1` | Streaming transport parser | CRC, resynchronization, late/missing/dropped/truncated frame and byte counters |
 | `aegis.geodetic-conversion-benchmark.v1` | Geodetic conversion benchmark | Exact parity and host conversion timing distributions |
 | `aegis.recording-writer-stats.v1` | Bounded asynchronous recording writer | Submitted/written records, queue capacity/depth, full/error drops, completion, and worker state |
+| `aegis.acceptance-manifest.v1` | BLUE acceptance evidence package | Run/test identity, software and board versions, operator, clocks, and configuration hashes |
+| `aegis.acceptance-environment.v1` | BLUE acceptance evidence package | Power mode, supply, ambient, cooling, network, and RF environment |
+| `aegis.acceptance-calibration.v1` | BLUE acceptance evidence package | Required sensor/geodetic/time calibration identifiers, dates, and measured/pending state |
+| `aegis.acceptance-metrics.v1` | BLUE acceptance evidence package | Sample count, ordered latency distribution, errors, drops, overruns, watchdogs, resets, and timeouts |
+| `aegis.acceptance-result.v1` | BLUE acceptance evidence package | PASS/FAIL/BLOCKED/NOT_RUN status, thresholds, blockers, and rationale |
+| `aegis.acceptance-defects.v1` | BLUE acceptance evidence package | Every anomaly with severity and blocking state |
+| `aegis.acceptance-evidence-validation.v1` | Offline evidence validator | Structural validity, consistent outcome, artifact counts, and no-actuation boundary |
 
 ## Tactical UDP
 
