@@ -78,6 +78,21 @@ def test_garbage_oversize_and_duplicate_frames_fail_closed():
     assert stats["dropped_frames"] >= 2
 
 
+def test_duplicate_with_embedded_magic_cannot_inject_or_block_next_frame():
+    nested = encode_frame(_frame(99))
+    original = _frame(0, payload=b"AEG1" + nested)
+    parser = StreamingFrameParser()
+    assert parser.feed(encode_frame(original)) == [original]
+
+    accepted = parser.feed(encode_frame(original) + encode_frame(_frame(1)))
+
+    assert accepted == [_frame(1)]
+    stats = parser.stats()
+    assert stats["accepted_frames"] == 2
+    assert stats["bad_frames"] == 1
+    assert stats["buffered_bytes"] == 0
+
+
 def test_late_rejection_and_sequence_gap_accounting():
     parser = StreamingFrameParser(max_late_s=0.002, reject_late=True)
     parser.feed(encode_frame(_frame(0, actual=1.004)))

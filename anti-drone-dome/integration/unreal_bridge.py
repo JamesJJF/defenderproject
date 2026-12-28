@@ -281,6 +281,8 @@ class UnrealTelemetryBridge:
         self.stats.received += 1
         try:
             packet = json.loads(data.decode("utf-8"))
+            if not isinstance(packet, dict):
+                raise ValueError("telemetry datagram must contain a JSON object")
             if packet.get("schema") == SWARM_SCHEMA:
                 packet = swarm_to_tactical_packet(packet)
             # Only a new, unique mission_id can start an epoch. Legacy packets

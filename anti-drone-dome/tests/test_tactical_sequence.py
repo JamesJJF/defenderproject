@@ -79,6 +79,28 @@ def test_recording_failure_does_not_reuse_network_sequence():
     assert sequences == [0, 1]
 
 
+def test_publisher_owns_reserved_packet_fields():
+    publisher = TacticalUdpPublisher.__new__(TacticalUdpPublisher)
+    publisher.endpoint = UdpEndpoint("127.0.0.1", 49000)
+    publisher._sequence = 0
+    publisher._socket = _Socket()
+    publisher._recording = None
+    publisher.mission_id = "publisher-epoch"
+    state = _state()
+    state.update({"schema": "spoofed", "sequence": 99, "mission_id": "spoofed"})
+
+    packet = publisher.publish(state)
+
+    assert packet["schema"] == "aegis.tactical.v1"
+    assert packet["sequence"] == 0
+    assert packet["mission_id"] == "publisher-epoch"
+    assert publisher._sequence == 1
+    transmitted = json.loads(publisher._socket.payloads[0])
+    assert transmitted["schema"] == "aegis.tactical.v1"
+    assert transmitted["sequence"] == 0
+    assert transmitted["mission_id"] == "publisher-epoch"
+
+
 def test_publisher_assigns_unique_mission_ids():
     first = TacticalUdpPublisher(UdpEndpoint("127.0.0.1", 49000))
     second = TacticalUdpPublisher(UdpEndpoint("127.0.0.1", 49000))

@@ -1,5 +1,6 @@
 """Tests for the aegis.swarm-coordination.v1 telemetry packet."""
 
+import json
 import os
 import sys
 
@@ -7,8 +8,10 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from integration.tactical_stream import UdpEndpoint
 from swarm.telemetry import (
     SCHEMA,
+    SwarmTelemetryPublisher,
     build_swarm_packet,
     encode_swarm_packet,
     validate_swarm_packet,
@@ -73,3 +76,36 @@ def test_invalid_packets_are_rejected(mutate):
     mutate(packet)
     with pytest.raises(ValueError):
         validate_swarm_packet(packet)
+
+
+@pytest.mark.parametrize("collection", ["interceptors", "threats"])
+def test_non_object_tracks_are_rejected(collection):
+    packet = _packet()
+    packet[collection][0] = None
+    with pytest.raises(ValueError, match="must be an object"):
+        validate_swarm_packet(packet)
+
+
+def test_publisher_owns_schema_and_sequence():
+    class Socket:
+        def __init__(self):
+            self.payloads = []
+
+        def sendto(self, payload, _endpoint):
+            self.payloads.append(payload)
+
+    publisher = SwarmTelemetryPublisher.__new__(SwarmTelemetryPublisher)
+    publisher.endpoint = UdpEndpoint("127.0.0.1", 49000)
+    publisher._sequence = 0
+    publisher._socket = Socket()
+    body = _packet(99)
+    body["schema"] = "spoofed"
+
+    packet = publisher.publish(body)
+
+    assert packet["schema"] == SCHEMA
+    assert packet["sequence"] == 0
+    assert publisher._sequence == 1
+    transmitted = json.loads(publisher._socket.payloads[0])
+    assert transmitted["schema"] == SCHEMA
+    assert transmitted["sequence"] == 0

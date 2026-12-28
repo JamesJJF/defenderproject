@@ -375,9 +375,11 @@ class TacticalUdpPublisher:
 
     def publish(self, state: dict) -> dict:
         packet = {
+            **state,
+            # The publisher owns transport identity and ordering; callers supply
+            # mission state only and cannot replace these reserved fields.
             "schema": SCHEMA,
             "sequence": self._sequence,
-            **state,
         }
         mission_id = getattr(self, "mission_id", None)
         if mission_id is not None:
