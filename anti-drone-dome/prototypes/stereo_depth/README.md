@@ -5,6 +5,7 @@ Standalone NumPy-only evaluation of rectified stereo geometry. No production cam
 ## Method
 
 - Block-SAD matching with deterministic tie handling.
+- Integral-image window sums and valid-pixel counts, with exact reference parity tests.
 - Forward/backward left-right consistency validation.
 - Best/second-best uniqueness confidence and local texture confidence.
 - Full matching-window overlap and finite depth-range checks.
