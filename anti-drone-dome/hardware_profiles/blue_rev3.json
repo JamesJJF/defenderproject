@@ -1,0 +1,104 @@
+{
+  "schema": "aegis.hardware-profile.v1",
+  "profile_id": "blue-rev3-v1",
+  "label": "BLUE UAS Rev 3 - ARK Jetson PAB + Orin NX 16 GB + ARKV6X",
+  "mode": "hardware_readonly",
+  "autopilot": {
+    "protocol": "mavlink",
+    "firmware": "PX4 v1.18 on ARKV6X",
+    "endpoint": "udpin:0.0.0.0:14560",
+    "offboard_commands_enabled": false
+  },
+  "vehicle": {
+    "name": "BLUE Rev 3 interceptor - physical measurements required",
+    "mass_kg": 1.5,
+    "max_speed_mps": 70.0,
+    "max_accel_mps2": 166.77,
+    "battery_capacity_wh": 105.0,
+    "evidence": {
+      "status": "design-placeholder",
+      "source": "Rev 5.1 engineering specification; no BLUE physical measurement"
+    }
+  },
+  "compute": {
+    "board": "ARK Jetson PAB carrier with Orin NX 16 GB",
+    "architecture": "aarch64",
+    "memory_gb": 16,
+    "accelerator_hat": "Orin NX 16 GB (SM87)",
+    "power_and_thermal_validation_required": true,
+    "compute_capability": "8.7",
+    "jetpack": "7.2.x",
+    "l4t": "R39.2",
+    "cuda": "13.2.x",
+    "tensorrt": "11.4.1",
+    "evidence": {
+      "status": "design-placeholder",
+      "source": "Target configuration only; power mode, clocks, thermals, and CUDA path are unmeasured"
+    }
+  },
+  "sensors": [
+    {
+      "name": "InnoMaker U20CAM",
+      "protocol": "usb-uvc",
+      "calibration_required": true
+    },
+    {
+      "name": "ARKV6X IMU",
+      "protocol": "mavlink",
+      "calibration_required": true
+    },
+    {
+      "name": "ARKV6X barometer",
+      "protocol": "mavlink",
+      "calibration_required": true
+    },
+    {
+      "name": "Altimeter and DEM registration",
+      "protocol": "reviewed-evidence",
+      "calibration_required": true
+    },
+    {
+      "name": "PTP and monotonic time synchronization",
+      "protocol": "ptp",
+      "calibration_required": true
+    }
+  ],
+  "links": [
+    {
+      "name": "PX4 heartbeat and local state (read-only)",
+      "protocol": "mavlink",
+      "rate_hz": 20.0,
+      "offboard_setpoints_enabled": false
+    }
+  ],
+  "safety": {
+    "actuation_enabled": false,
+    "requires_explicit_arm_ack": true,
+    "requires_props_removed_ack": true,
+    "approved_test_site_required": true,
+    "physical_execution_allowed": false
+  },
+  "acceptance": {
+    "current_stage": "bench-pending",
+    "evidence_status": "not-run",
+    "runbook": "documentation/validation/orin-sm87-hitl-acceptance.md",
+    "required_evidence": [
+      "manifest.json",
+      "environment.json",
+      "calibration.json",
+      "raw/",
+      "metrics.json",
+      "result.json",
+      "defects.json"
+    ],
+    "hardware_actuation_authorized": false
+  },
+  "validation_gates": {
+    "minimum_intercept_rate": 0.95,
+    "maximum_duration_p95_s": 30.0,
+    "maximum_energy_p95": 6.0,
+    "maximum_action_saturation_fraction": 0.25,
+    "maximum_trajectory_rmse_m": 5.0,
+    "maximum_timing_offset_s": 0.1
+  }
+}
