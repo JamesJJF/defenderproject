@@ -115,13 +115,16 @@ def geodetic_from_enu(origin: dict, east: float, north: float, up: float):
     dx = -sin_lon * east - sin_lat * cos_lon * north + cos_lat * cos_lon * up
     dy = cos_lon * east - sin_lat * sin_lon * north + cos_lat * sin_lon * up
     dz = cos_lat * north + sin_lat * up
-    return _ecef_to_geodetic(x0 + dx, y0 + dy, z0 + dz)
+    latitude, longitude, altitude = _ecef_to_geodetic(x0 + dx, y0 + dy, z0 + dz)
+    if not all(math.isfinite(value) for value in (latitude, longitude, altitude)):
+        raise ValueError("geodetic conversion produced non-finite values")
+    return latitude, longitude, altitude
 
 
 def _heading_and_speed(velocity_enu):
     east, north, up = (float(component) for component in velocity_enu)
     ground_speed = math.hypot(east, north)
-    speed = math.sqrt(east * east + north * north + up * up)
+    speed = math.hypot(east, north, up)
     # Compass heading: 0 deg = North, increasing clockwise toward East.
     heading = math.degrees(math.atan2(east, north)) % 360.0
     return heading, ground_speed, speed
@@ -133,6 +136,8 @@ def _enrich_track(track: dict | None, origin: dict) -> dict | None:
     east, north, up = track["position_enu_m"]
     latitude, longitude, altitude = geodetic_from_enu(origin, east, north, up)
     heading, ground_speed, speed = _heading_and_speed(track["velocity_enu_mps"])
+    if not all(math.isfinite(value) for value in (heading, ground_speed, speed)):
+        raise ValueError("track velocity produced non-finite values")
     enriched = dict(track)
     enriched["geodetic"] = {
         "latitude": latitude,
@@ -285,14 +290,16 @@ class UnrealTelemetryBridge:
                 raise ValueError("telemetry datagram must contain a JSON object")
             if packet.get("schema") == SWARM_SCHEMA:
                 packet = swarm_to_tactical_packet(packet)
+            # Enrichment must succeed before the packet can consume sequence state.
+            enriched = enrich_packet(packet)
             # Only a new, unique mission_id can start an epoch. Legacy packets
             # without one remain strictly ordered; time-only restarts are rejected.
             dropped = self._tracker.accept(packet)
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, OverflowError, UnicodeDecodeError):
             self.stats.rejected += 1
             return None
         self.stats.dropped_upstream += dropped
-        return enrich_packet(packet)
+        return enriched
 
     def forward(self, enriched: dict) -> None:
         if self._tx is None:

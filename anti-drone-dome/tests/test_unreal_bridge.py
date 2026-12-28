@@ -165,6 +165,30 @@ def test_heading_cardinal_directions():
     assert enrich_packet(packet)["tracks"]["intruder"]["heading_deg"] == pytest.approx(270.0)
 
 
+def test_enrichment_uses_stable_three_axis_speed_norm():
+    packet = _valid_packet()
+    packet["tracks"]["intruder"]["velocity_enu_mps"] = [1e308, 1e308, 1e308]
+    track = enrich_packet(packet)["tracks"]["intruder"]
+    assert math.isfinite(track["ground_speed_mps"])
+    assert math.isfinite(track["speed_mps"])
+
+
+def test_nonfinite_enrichment_does_not_consume_sequence():
+    bridge = _bridge()
+    packet = _valid_packet(sequence=7)
+    packet["tracks"]["intruder"]["position_enu_m"] = [
+        sys.float_info.max,
+        sys.float_info.max,
+        sys.float_info.max,
+    ]
+    assert bridge.process_datagram(encode_tactical_packet(packet)) is None
+    assert bridge.stats.rejected == 1
+
+    accepted = bridge.process_datagram(encode_tactical_packet(_valid_packet(sequence=7)))
+    assert accepted is not None
+    assert accepted["sequence"] == 7
+
+
 def _bridge():
     return UnrealTelemetryBridge(
         UdpEndpoint("127.0.0.1", 8787), UdpEndpoint("127.0.0.1", 8788)
