@@ -1,0 +1,135 @@
+{
+  "schema": "aegis.px4-transport-manifest.v1",
+  "profile_id": "blue-rev3-v1",
+  "offboard_commands_enabled": false,
+  "message_definitions": {
+    "px4_release": "v1.18",
+    "px4_msgs_ref": "release/1.18",
+    "dds_topics_sha256": "PENDING",
+    "evidence": {
+      "status": "design-placeholder",
+      "source": "Target contract; exact dds_topics.yaml and px4_msgs hashes must be captured before HITL"
+    }
+  },
+  "network": {
+    "dedicated_link": true,
+    "localhost_only": true,
+    "shared_wireless_allowed": false,
+    "uxrce_dds_ptcfg": "localhost",
+    "ros_discovery": "LOCALHOST"
+  },
+  "topics": [
+    {
+      "name": "/fmu/out/vehicle_odometry",
+      "message_type": "px4_msgs/msg/VehicleOdometry",
+      "direction": "px4_to_companion",
+      "role": "telemetry",
+      "configured_max_rate_hz": 50.0,
+      "freshness_budget_ms": 100.0,
+      "qos": {
+        "reliability": "best_effort",
+        "durability": "transient_local",
+        "history": "keep_last",
+        "depth": 0
+      },
+      "measurement": {
+        "status": "pending",
+        "update_rate_hz": null,
+        "timestamp_age_ms": {"p50": null, "p95": null, "p99": null, "max": null},
+        "queue_depth": null,
+        "dropped": null,
+        "sequence_gaps": null
+      }
+    },
+    {
+      "name": "/fmu/out/vehicle_status",
+      "message_type": "px4_msgs/msg/VehicleStatus",
+      "direction": "px4_to_companion",
+      "role": "telemetry",
+      "configured_max_rate_hz": 5.0,
+      "freshness_budget_ms": 1000.0,
+      "qos": {
+        "reliability": "best_effort",
+        "durability": "transient_local",
+        "history": "keep_last",
+        "depth": 0
+      },
+      "measurement": {
+        "status": "pending",
+        "update_rate_hz": null,
+        "timestamp_age_ms": {"p50": null, "p95": null, "p99": null, "max": null},
+        "queue_depth": null,
+        "dropped": null,
+        "sequence_gaps": null
+      }
+    },
+    {
+      "name": "/fmu/out/timesync_status",
+      "message_type": "px4_msgs/msg/TimesyncStatus",
+      "direction": "px4_to_companion",
+      "role": "telemetry",
+      "configured_max_rate_hz": 10.0,
+      "freshness_budget_ms": 200.0,
+      "qos": {
+        "reliability": "best_effort",
+        "durability": "transient_local",
+        "history": "keep_last",
+        "depth": 0
+      },
+      "measurement": {
+        "status": "pending",
+        "update_rate_hz": null,
+        "timestamp_age_ms": {"p50": null, "p95": null, "p99": null, "max": null},
+        "queue_depth": null,
+        "dropped": null,
+        "sequence_gaps": null
+      }
+    },
+    {
+      "name": "/fmu/in/offboard_control_mode",
+      "message_type": "px4_msgs/msg/OffboardControlMode",
+      "direction": "companion_to_px4",
+      "role": "offboard_mode",
+      "configured_max_rate_hz": 20.0,
+      "minimum_stream_rate_hz": 2.0,
+      "freshness_budget_ms": 1000.0,
+      "stale_action": "stop-offboard",
+      "qos": {
+        "reliability": "best_effort",
+        "durability": "volatile",
+        "history": "keep_last",
+        "depth": 1
+      },
+      "measurement": {
+        "status": "pending",
+        "update_rate_hz": null,
+        "timestamp_age_ms": {"p50": null, "p95": null, "p99": null, "max": null},
+        "queue_depth": null,
+        "dropped": null,
+        "sequence_gaps": null
+      }
+    },
+    {
+      "name": "/fmu/in/trajectory_setpoint",
+      "message_type": "px4_msgs/msg/TrajectorySetpoint",
+      "direction": "companion_to_px4",
+      "role": "trajectory_setpoint",
+      "configured_max_rate_hz": 20.0,
+      "freshness_budget_ms": 100.0,
+      "qos": {
+        "reliability": "best_effort",
+        "durability": "volatile",
+        "history": "keep_last",
+        "depth": 1
+      },
+      "measurement": {
+        "status": "pending",
+        "update_rate_hz": null,
+        "timestamp_age_ms": {"p50": null, "p95": null, "p99": null, "max": null},
+        "queue_depth": null,
+        "dropped": null,
+        "sequence_gaps": null
+      }
+    }
+  ]
+}
