@@ -48,6 +48,8 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.acceptance-result.v1` | BLUE acceptance evidence package | PASS/FAIL/BLOCKED/NOT_RUN status, thresholds, blockers, and rationale |
 | `aegis.acceptance-defects.v1` | BLUE acceptance evidence package | Every anomaly with severity and blocking state |
 | `aegis.acceptance-evidence-validation.v1` | Offline evidence validator | Structural validity, consistent outcome, artifact counts, and no-actuation boundary |
+| `aegis.px4-transport-manifest.v1` | PX4 companion transport profile | Message-definition lock, localhost DDS isolation, per-topic rates, QoS, freshness budgets, and pending/measured metrics |
+| `aegis.px4-transport-validation.v1` | PX4 transport manifest validator | Topic counts, pending/measured evidence state, and offboard/actuation-disabled boundary |
 
 ## Tactical UDP
 

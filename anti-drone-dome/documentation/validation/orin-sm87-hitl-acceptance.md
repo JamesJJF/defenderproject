@@ -25,6 +25,13 @@ Target configuration:
 The versioned contract is `hardware_profiles/blue_rev3.json`. It is read-only,
 marks physical and compute values as design placeholders, and requires the site,
 calibration, and evidence-package gates below before any execution is considered.
+The PX4 topic, QoS, localhost-discovery, message-version, and freshness contract is
+`hardware_profiles/blue_rev3_transport.json`. Validate it before capture and replace
+every pending measurement only with observed evidence:
+
+```bash
+python -c "from validation.px4_transport import load_transport_manifest; load_transport_manifest('hardware_profiles/blue_rev3_transport.json')"
+```
 
 Use a production-intent power mode selected by the responsible operator. Do not
 switch to MAXN merely to obtain a better number. NVIDIA states that
@@ -160,7 +167,7 @@ python -m mkdocs build --strict -d "$OUT/mkdocs-site" | tee "$OUT/mkdocs.txt"
 python -m pip wheel . --no-deps --wheel-dir "$OUT/wheel" | tee "$OUT/wheel.txt"
 ```
 
-Acceptance requires **398 tests to pass**, zero warning-as-error failures, no
+Acceptance requires **408 tests to pass**, zero warning-as-error failures, no
 broken requirements, a strict documentation build, and a successful isolated
 wheel build. Recount if a later commit changes the suite.
 
