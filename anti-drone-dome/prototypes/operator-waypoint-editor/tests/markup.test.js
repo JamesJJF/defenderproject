@@ -30,6 +30,18 @@ test("all interactive map geometry and controls exist", () => {
   }
 });
 
+test("swarm configuration and simulation controls exist", () => {
+  for (const id of [
+    "threat-profile", "apply-profile", "add-drone", "drone-configs",
+    "comm-fault-toggle", "run-swarm", "reset-swarm", "swarm-map",
+    "swarm-paths", "swarm-target", "swarm-drones", "swarm-message",
+    "swarm-status", "swarm-time", "swarm-energy", "swarm-handoffs",
+    "swarm-clamps", "swarm-comm-holds", "swarm-closest", "swarm-collisions", "swarm-aborted",
+  ]) {
+    assert.match(html, new RegExp(`id="${id}"`), `#${id} is missing`);
+  }
+});
+
 test("prototype has a viewport and no remote runtime dependencies", () => {
   assert.match(html, /<meta name="viewport" content="width=device-width, initial-scale=1">/);
   assert.doesNotMatch(html, /(?:src|href)="https?:\/\//);
