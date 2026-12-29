@@ -145,12 +145,20 @@ def validate_transport_manifest(document) -> dict:
         if role not in _ROLES:
             raise ValueError(f"{label}.role is unsupported")
         roles.add(role)
-        _number(topic, "configured_max_rate_hz", label, minimum=1e-9)
+        configured_max_rate = _number(topic, "configured_max_rate_hz", label, minimum=1e-9)
         _number(topic, "freshness_budget_ms", label, minimum=1e-9)
         _validate_qos(topic, label)
-        statuses.append(_validate_measurement(topic, label))
+        measurement_status = _validate_measurement(topic, label)
+        statuses.append(measurement_status)
         if role == "offboard_mode":
-            _number(topic, "minimum_stream_rate_hz", label, minimum=2.0)
+            minimum_stream_rate = _number(topic, "minimum_stream_rate_hz", label, minimum=2.0)
+            if minimum_stream_rate > configured_max_rate:
+                raise ValueError(f"{label}.minimum_stream_rate_hz exceeds configured_max_rate_hz")
+            if (
+                measurement_status == "measured"
+                and topic["measurement"]["update_rate_hz"] < minimum_stream_rate
+            ):
+                raise ValueError(f"{label} measured update rate is below minimum_stream_rate_hz")
             if topic.get("stale_action") != "stop-offboard":
                 raise ValueError(f"{label}.stale_action must be stop-offboard")
     if "offboard_mode" not in roles or "trajectory_setpoint" not in roles:
