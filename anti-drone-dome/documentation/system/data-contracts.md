@@ -59,6 +59,9 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.imm-health.v1` | Standalone CV/CA/CT estimator | Freshness, NIS/error, and acceptance/rejection counters |
 | `aegis.imm-consistency.v1` | Standalone CV/CA/CT estimator | Per-model and fused NEES and consistency limit |
 | `aegis.imm-estimator-benchmark.v1` | Standalone estimator benchmark | Deterministic model outputs and host update-time distributions |
+| `aegis.shadow-track-sample.v1` | Offline shadow-estimator replay | Recording identity, fixed timestep, nullable XY measurement, variance, offline truth, and impairment provenance |
+| `aegis.imm-track-ab.v1` | Paired shadow-estimator benchmark | Baseline/candidate RMSE, NEES, freshness, rejection counters, consistency gate, raw timing, and no-controller-change boundary |
+| `aegis.orin-readonly-preflight.v1` | Read-only Orin evidence capture | Fixed command records, native files, hashes, unavailable tools, expected TF timeouts, and no-system-change boundary |
 | `aegis.swarm-mission.v1` | Standalone swarm mission planner | Per-drone role/law/strategy, energy, handoffs, deconfliction, communication holds, bounded reacquisition/recovery, and no-actuation boundary |
 
 ## Tactical UDP
