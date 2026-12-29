@@ -59,6 +59,7 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.imm-health.v1` | Standalone CV/CA/CT estimator | Freshness, NIS/error, and acceptance/rejection counters |
 | `aegis.imm-consistency.v1` | Standalone CV/CA/CT estimator | Per-model and fused NEES and consistency limit |
 | `aegis.imm-estimator-benchmark.v1` | Standalone estimator benchmark | Deterministic model outputs and host update-time distributions |
+| `aegis.swarm-mission.v1` | Standalone swarm mission planner | Per-drone role/law/strategy, energy, handoffs, deconfliction, communication holds, and no-actuation boundary |
 
 ## Tactical UDP
 

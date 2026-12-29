@@ -1,4 +1,4 @@
-# Operator waypoint editor
+# Operator waypoint editor and swarm mission planner
 
 A small, frontend-only prototype for editing and previewing an ENU waypoint and goal yaw. It exercises validation, fresh-state commit/cancel behavior, SVG path rendering, and keyboard/map interaction without connecting to the autonomy stack.
 
@@ -8,6 +8,17 @@ A small, frontend-only prototype for editing and previewing an ENU waypoint and 
 - “Commit” updates local page state only. It sends no command and persists nothing.
 - No backend, telemetry connection, target selection, actuation, arming, or flight authorization.
 - The mission-state age control is a simulation control, not a live freshness monitor.
+
+## Swarm mission planner
+
+The lower panel adds two-to-four-drone configuration and animated pursuit/corner simulation:
+
+- Select baseline, crosswind, degraded, or agile threat priors and apply deterministic role/law recommendations.
+- Configure each drone's primary/reserve role, PD/ZEM/EARLY law, pursuit/corner strategy, and starting position.
+- Add or remove drones, inject a three-step communication hold, and inspect total energy, handoffs, deconfliction clamps, closest pair distance, collisions, and aborts.
+- Collision holds and invalid configurations stop the simulation; communication holds pause motion before valid recovery.
+
+The Python-authoritative equivalent is `prototypes/swarm_planner/planner.py`. Both implementations are decision-support prototypes only: priors influence controller behavior, not target selection. No mission commit, actuation, arming, or flight authorization occurs.
 
 ## Run
 

@@ -5,6 +5,6 @@
   "type": "module",
   "scripts": {
     "dev": "python dev_server.py",
-    "test": "node --test tests/model.test.js tests/markup.test.js"
+    "test": "node --test tests/model.test.js tests/markup.test.js tests/swarm.test.js"
   }
 }
