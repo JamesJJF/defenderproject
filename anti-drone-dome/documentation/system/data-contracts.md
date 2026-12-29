@@ -62,6 +62,8 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.shadow-track-sample.v1` | Offline shadow-estimator replay | Recording identity, fixed timestep, nullable XY measurement, variance, offline truth, and impairment provenance |
 | `aegis.imm-track-ab.v1` | Paired shadow-estimator benchmark | Baseline/candidate RMSE, NEES, freshness, rejection counters, consistency gate, raw timing, and no-controller-change boundary |
 | `aegis.orin-readonly-preflight.v1` | Read-only Orin evidence capture | Fixed command records, native files, hashes, unavailable tools, expected TF timeouts, and no-system-change boundary |
+| `aegis.deferred-queue-ab.v1` | Standalone deferred-queue A/B | Configuration, baseline/deferred latency distributions, capacity/depth, and exact completed/overflow/stale/close/timeout outcomes |
+| `aegis.deferred-queue-campaign.v1` | Deferred-queue acceptance matrix | Named logical-time cases, conservation, scaling results, and no-RTOS/no-production boundary |
 | `aegis.swarm-mission.v1` | Standalone swarm mission planner | Per-drone role/law/strategy, energy, handoffs, deconfliction, communication holds, bounded reacquisition/recovery, and no-actuation boundary |
 
 ## Tactical UDP

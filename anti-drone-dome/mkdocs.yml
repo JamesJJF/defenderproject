@@ -107,6 +107,7 @@ nav:
       - Burst denoising prototype: validation/burst-denoising.md
       - Transport integrity prototype: validation/transport-integrity.md
       - Asynchronous recording writer: validation/async-recording-writer.md
+      - Deferred-queue A/B matrix: validation/deferred-queue-ab.md
       - Observation and A* prototypes: validation/observation-navigation-prototypes.md
       - Observation-policy campaign: validation/observation-policy-campaign.md
       - Current evidence: results/current-evidence.md
