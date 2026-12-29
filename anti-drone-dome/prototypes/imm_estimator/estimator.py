@@ -133,12 +133,39 @@ class IMMConsistentEstimator:
             return mean[6] * np.array([-mean[3], mean[2]])
         return np.zeros(2)
 
+    def _evaluation_state(self, model, mean, covariance):
+        """Map model states to measured quantities and their covariance.
+
+        CT stores turn rate rather than acceleration. Its acceleration covariance
+        must therefore come from omega * [-vy, vx], not the zeroed storage slots.
+        """
+        evaluated_mean = mean.copy()
+        evaluated_mean[4:6] = self._model_acceleration(model, mean)
+        transform = np.eye(_STATE_SIZE)
+        if model == 0:
+            transform[4, :] = 0.0
+            transform[5, :] = 0.0
+        elif model == 2:
+            omega = mean[6]
+            transform[4, :] = 0.0
+            transform[4, 3] = -omega
+            transform[4, 6] = -mean[3]
+            transform[5, :] = 0.0
+            transform[5, 2] = omega
+            transform[5, 6] = mean[2]
+        return evaluated_mean, transform @ covariance @ transform.T
+
     def _fuse(self, probabilities, means, covariances):
-        mean = probabilities @ means
+        evaluated = [
+            self._evaluation_state(index, means[index], covariances[index])
+            for index in range(3)
+        ]
+        evaluated_means = np.stack([item[0] for item in evaluated])
+        mean = probabilities @ evaluated_means
         covariance = sum(
             probabilities[index] * (
-                covariances[index]
-                + np.outer(means[index] - mean, means[index] - mean)
+                evaluated[index][1]
+                + np.outer(evaluated_means[index] - mean, evaluated_means[index] - mean)
             )
             for index in range(3)
         )
@@ -242,6 +269,29 @@ class IMMConsistentEstimator:
             "hardware_actuation_authorized": False,
         }
 
+    def _nees(self, mean, covariance, truth):
+        """Return NEES, or None when residual lies in a singular nullspace."""
+        residual = truth - mean
+        covariance = self._symmetrize(covariance)
+        try:
+            eigenvalues, eigenvectors = np.linalg.eigh(covariance)
+        except np.linalg.LinAlgError:
+            return None
+        if not np.all(np.isfinite(eigenvalues)) or not np.all(np.isfinite(eigenvectors)):
+            return None
+        scale = max(1e-12, float(np.max(np.abs(eigenvalues))) * 1e-12)
+        positive = eigenvalues > scale
+        null = ~positive
+        if np.any(null):
+            null_residual = eigenvectors[:, null].T @ residual
+            if np.linalg.norm(null_residual) > 1e-9 * max(1.0, float(np.linalg.norm(residual))):
+                return None
+        if not np.any(positive):
+            return 0.0 if np.linalg.norm(residual) <= 1e-9 else None
+        projected = eigenvectors[:, positive].T @ residual
+        value = float(np.sum(projected * projected / eigenvalues[positive]))
+        return value if math.isfinite(value) else None
+
     def consistency(self, ground_truth):
         """Return per-model and fused NEES against a seven-state synthetic truth."""
         truth = np.asarray(ground_truth, dtype=float)
@@ -249,19 +299,18 @@ class IMMConsistentEstimator:
             raise ValueError("ground_truth must contain seven finite values")
         values = {}
         for index, name in enumerate(_MODEL_NAMES):
-            residual = truth - self._means[index]
-            values[name] = float(
-                residual @ np.linalg.solve(self._covariances[index], residual)
+            mean, covariance = self._evaluation_state(
+                index, self._means[index], self._covariances[index]
             )
+            values[name] = self._nees(mean, covariance, truth)
         mean, covariance = self._fuse(self._probabilities, self._means, self._covariances)
-        residual = truth - mean
-        fused = float(residual @ np.linalg.solve(covariance, residual))
+        fused = self._nees(mean, covariance, truth)
         return {
             "schema": "aegis.imm-consistency.v1",
             "model_nees": values,
             "fused_nees": fused,
             "nees_limit": self.config.nees_limit,
-            "consistent": fused <= self.config.nees_limit,
+            "consistent": fused is not None and fused <= self.config.nees_limit,
         }
 
     def health(self, timestamp_s):

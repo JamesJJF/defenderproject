@@ -120,6 +120,20 @@ def test_backward_and_invalid_timestamps_fail_closed():
     assert estimator.health("not-a-number")["stale"]
 
 
+def test_ct_consistency_uses_derived_acceleration_and_its_covariance():
+    estimator = IMMConsistentEstimator()
+    estimator._probabilities = np.array([0.0, 0.0, 1.0])
+    estimator._means[2] = np.array([10.0, 20.0, 3.0, 4.0, 0.0, 0.0, 0.5])
+    estimator._covariances[2] = np.eye(7) * 0.01
+    truth = np.array([10.0, 20.0, 3.0, 4.0, -2.0, 1.5, 0.5])
+    result = estimator.consistency(truth)
+    assert result["fused_nees"] == pytest.approx(0.0, abs=1e-9)
+    covariance = np.asarray(estimator.estimate()["covariance"])
+    assert covariance[4, 6] == pytest.approx(-0.04)
+    assert covariance[5, 6] == pytest.approx(0.03)
+    assert covariance[4, 4] > 0.0 and covariance[5, 5] > 0.0
+
+
 def test_nees_consistency_reports_low_and_high_values():
     estimator = IMMConsistentEstimator()
     truth = np.zeros(7)

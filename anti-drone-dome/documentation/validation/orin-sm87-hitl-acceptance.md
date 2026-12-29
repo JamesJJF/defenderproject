@@ -66,49 +66,17 @@ SITL values are never presented as HITL or flight values.
 
 ## 2. Read-only preflight
 
-Run on the Orin console with props removed and actuation disabled. Replace the
-repository path only if your checkout differs.
-
-```bash
-cd /path/to/defenderproject/anti-drone-dome
-export RUN_ID="orin-sm87-$(date -u +%Y%m%dT%H%M%SZ)"
-export OUT="$HOME/$RUN_ID"
-mkdir -p "$OUT"
-
-git rev-parse HEAD | tee "$OUT/commit.txt"
-git status --short | tee "$OUT/dirty-tree.txt"
-uname -a | tee "$OUT/uname.txt"
-cat /etc/nv_tegra_release | tee "$OUT/l4t-release.txt"
-nvcc --version | tee "$OUT/cuda-version.txt"
-dpkg -l | grep -E 'tensorrt|libnvinfer|cuda' > "$OUT/package-versions.txt"
-sudo /usr/sbin/nvpmodel -q --verbose | tee "$OUT/nvpmodel-before.txt"
-sudo /usr/bin/jetson_clocks --show | tee "$OUT/clocks-before.txt"
-chronyc tracking | tee "$OUT/chrony-tracking.txt"
-chronyc sources -v | tee "$OUT/chrony-sources.txt"
-```
+Use the separate [read-only Orin preflight and shadow-estimator procedure](orin-readonly-preflight.md)
+for the first bench session. Its capture utility uses no `sudo`, shell commands,
+clock locks, power-mode changes, device initialization, or actuation. It writes
+only the selected evidence directory and records missing tools or permissions as
+`UNAVAILABLE`, never as an environment pass.
 
 Require SM87, JetPack 7.2.x, L4T R39.2, CUDA 13.2.x, and TensorRT 11.4.1 in the
 captured output. If any item differs, stop and record `ENV-MISMATCH`; do not
-silently retitle the evidence.
-
-Measure the host timer resolution before latency tests:
-
-```bash
-python3 - <<'PY' | tee "$OUT/timer-resolution.txt"
-import time
-samples = []
-previous = time.perf_counter_ns()
-for _ in range(10000):
-    current = time.perf_counter_ns()
-    if current > previous:
-        samples.append(current - previous)
-    previous = current
-print(f"minimum nonzero timer increment: {min(samples) / 1e6:.6f} ms")
-PY
-```
-
-The resolution must be `<= 0.01 ms`. Preserve `chronyc` output and PTP status;
-only same-clock measurements may populate end-to-end latency.
+silently retitle the evidence. The timer-resolution result must be `<= 0.01 ms`.
+Preserve `chronyc` output and PTP status; only same-clock measurements may
+populate end-to-end latency.
 
 ## 3. Idle power and thermal baseline
 
