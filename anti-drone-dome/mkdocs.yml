@@ -100,6 +100,7 @@ nav:
   - Validation:
       - Workbench overview: validation/overview.md
       - Regression campaign: validation/regression-campaign.md
+      - DEM and zarrscape evidence: validation/dem-terrain-evidence.md
       - Hardware readiness: validation/hardware-readiness.md
       - Orin queue and timing: validation/orin-queue-timing-acceptance.md
       - Orin SM87 HITL runbook: validation/orin-sm87-hitl-acceptance.md
