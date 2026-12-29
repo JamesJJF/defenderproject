@@ -57,6 +57,7 @@ packages = [
     "ml", "sensors", "sim", "swarm", "validation", "viz",
     "prototypes", "prototypes.stereo_depth", "prototypes.gate_policy",
     "prototypes.camera_replay", "prototypes.crosswind_selector",
+    "prototypes.imm_estimator",
 ]
 py-modules = ["main", "config", "scenarios", "run_sim"]
 
