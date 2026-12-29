@@ -68,6 +68,7 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.spacetime-astar-campaign.v1` | Space-time A* acceptance matrix | Static parity, waiting/detour, no-path, and expansion-limit cases |
 | `aegis.lio-replay-ab.v1` | Proposed Pi/Orin LIO replay evidence | Board/workload/input identity, latency/accuracy/freshness, drops, thermal/power, fault injection, and gate results |
 | `aegis.vision-inference-ab.v1` | Proposed Orin vision A/B evidence | Model/input/variant identity, output parity, raw timing, cold start, quality, drops, thermal/power, and gate results |
+| `aegis.dem-terrain-evidence.v1` | Offline DEM and zarrscape evidence | Source/evidence status, aligned ground/obstacle/slope deltas, false/missed obstacles, zarr validation, and no-controller boundary |
 | `aegis.swarm-mission.v1` | Standalone swarm mission planner | Per-drone role/law/strategy, energy, handoffs, deconfliction, communication holds, bounded reacquisition/recovery, and no-actuation boundary |
 
 ## Tactical UDP

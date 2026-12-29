@@ -60,6 +60,7 @@ packages = [
     "prototypes.imm_estimator", "prototypes.swarm_planner",
     "prototypes.deferred_queue",
     "prototypes.spacetime_astar",
+    "prototypes.dem_evidence",
 ]
 py-modules = ["main", "config", "scenarios", "run_sim"]
 
