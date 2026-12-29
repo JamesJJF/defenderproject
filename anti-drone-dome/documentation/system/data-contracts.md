@@ -64,6 +64,8 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.orin-readonly-preflight.v1` | Read-only Orin evidence capture | Fixed command records, native files, hashes, unavailable tools, expected TF timeouts, and no-system-change boundary |
 | `aegis.deferred-queue-ab.v1` | Standalone deferred-queue A/B | Configuration, baseline/deferred latency distributions, capacity/depth, and exact completed/overflow/stale/close/timeout outcomes |
 | `aegis.deferred-queue-campaign.v1` | Deferred-queue acceptance matrix | Named logical-time cases, conservation, scaling results, and no-RTOS/no-production boundary |
+| `aegis.spacetime-astar-ab.v1` | Offline space-time versus sparse A* | Both paths/costs/expansions, synchronized dynamic collisions, bounded status, and no-actuation boundary |
+| `aegis.spacetime-astar-campaign.v1` | Space-time A* acceptance matrix | Static parity, waiting/detour, no-path, and expansion-limit cases |
 | `aegis.swarm-mission.v1` | Standalone swarm mission planner | Per-drone role/law/strategy, energy, handoffs, deconfliction, communication holds, bounded reacquisition/recovery, and no-actuation boundary |
 
 ## Tactical UDP
