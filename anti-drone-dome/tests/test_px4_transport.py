@@ -19,6 +19,21 @@ def _document():
     return json.loads(MANIFEST.read_text(encoding="utf-8"))
 
 
+def _measure_offboard(document, rate_hz):
+    definitions = document["message_definitions"]
+    definitions["evidence"]["status"] = "measured"
+    definitions["dds_topics_sha256"] = "a" * 64
+    topic = next(topic for topic in document["topics"] if topic["role"] == "offboard_mode")
+    topic["measurement"] = {
+        "status": "measured",
+        "update_rate_hz": rate_hz,
+        "timestamp_age_ms": {"p50": 0.1, "p95": 0.2, "p99": 0.3, "max": 0.4},
+        "queue_depth": 0,
+        "dropped": 0,
+        "sequence_gaps": 0,
+    }
+
+
 def test_blue_manifest_is_valid_and_pending_without_offboard_commands():
     summary = load_transport_manifest(MANIFEST)
     assert summary["valid"]
@@ -123,6 +138,25 @@ def test_timestamp_age_percentiles_must_be_ordered():
         "sequence_gaps": 0,
     }
     with pytest.raises(ValueError, match="non-decreasing"):
+        validate_transport_manifest(document)
+
+
+def test_measured_offboard_stream_must_meet_minimum_rate():
+    document = _document()
+    _measure_offboard(document, 2.0)
+    assert validate_transport_manifest(document)["measured_topics"] == 1
+
+    document = _document()
+    _measure_offboard(document, 1.999)
+    with pytest.raises(ValueError, match="measured update rate is below minimum_stream_rate_hz"):
+        validate_transport_manifest(document)
+
+
+def test_offboard_minimum_cannot_exceed_configured_maximum_rate():
+    document = _document()
+    topic = next(topic for topic in document["topics"] if topic["role"] == "offboard_mode")
+    topic["minimum_stream_rate_hz"] = topic["configured_max_rate_hz"] + 1.0
+    with pytest.raises(ValueError, match="minimum_stream_rate_hz exceeds configured_max_rate_hz"):
         validate_transport_manifest(document)
 
 
