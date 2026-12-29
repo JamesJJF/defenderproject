@@ -35,6 +35,7 @@ Coordinate frames
   Incoming LOCAL_POSITION_NED  → ned_to_enu() → sim ENU cached in _pos_enu/_vel_enu.
 """
 
+import math
 import threading
 import time
 
@@ -325,9 +326,17 @@ class SITLBridge:
                     blocking=True, timeout=0.05)
                 if msg is None:
                     continue
+                values = tuple(float(value) for value in (
+                    msg.x, msg.y, msg.z, msg.vx, msg.vy, msg.vz,
+                ))
+                if not all(math.isfinite(value) for value in values):
+                    with self._lock:
+                        self._connected = False
+                        self._last_receive_error = "non-finite LOCAL_POSITION_NED sample"
+                    continue
                 # LOCAL_NED: x=North, y=East, z=Down → ENU via ned_to_enu
-                pos_enu = ned_to_enu((msg.x,  msg.y,  msg.z))
-                vel_enu = ned_to_enu((msg.vx, msg.vy, msg.vz))
+                pos_enu = ned_to_enu(values[:3])
+                vel_enu = ned_to_enu(values[3:])
                 with self._lock:
                     self._pos_enu = pos_enu
                     self._vel_enu = vel_enu
