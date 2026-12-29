@@ -17,7 +17,26 @@ class EarlySelectorController:
         self.last_selection = None
 
     def predict(self, observation, env):
-        state = env.controller_state()
+        raw_state = env.controller_state()
+        interceptor = dict(raw_state["interceptor"])
+        battery_fraction = float(getattr(env, "battery_fraction", 1.0))
+        interceptor["energy_remaining_fraction"] = (
+            float(np.clip(battery_fraction, 0.0, 1.0))
+            if np.isfinite(battery_fraction)
+            else 0.0
+        )
+        track = dict(raw_state["track"])
+        measured_confidence = float(getattr(
+            env,
+            "track_confidence",
+            track.get("confidence", track.get("track_confidence", 1.0)),
+        ))
+        track["confidence"] = (
+            float(np.clip(measured_confidence, 0.0, 1.0))
+            if np.isfinite(measured_confidence)
+            else 0.0
+        )
+        state = {"interceptor": interceptor, "track": track}
         self.last_selection = self.selector.evaluate(state["interceptor"], state["track"])
         guidance = self.zem_guidance if self.last_selection.law == "zem" else self.pd_guidance
         setpoint = guidance.compute_guidance(state["interceptor"], state["track"])

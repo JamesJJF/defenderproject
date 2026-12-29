@@ -170,6 +170,27 @@ def test_pd_law_remains_available_for_comparison():
     assert guidance.last_diagnostics["terminal_law"] == "pd"
 
 
+def test_lead_solution_does_not_mutate_terminal_acceleration_input():
+    acceleration = np.array([0.0, 12.0, 0.0])
+    original = acceleration.copy()
+    guidance = PurePursuitGuidance(terminal_law="zem", adaptive=False)
+    guidance.compute_guidance(
+        {
+            "position": (0.0, 0.0, 100.0),
+            "velocity": (15.0, 0.0, 0.0),
+            "energy_remaining_fraction": 0.9,
+        },
+        {
+            "detected": True,
+            "position_estimate": (8.0, 0.0, 100.0),
+            "velocity": (0.0, 4.0, 0.0),
+            "acceleration": acceleration,
+            "track_confidence": 0.2,
+        },
+    )
+    np.testing.assert_array_equal(acceleration, original)
+
+
 # --------------------------------------------------------------------------
 # "auto" — escalate to ZEM only once PD has demonstrably stalled
 # --------------------------------------------------------------------------
