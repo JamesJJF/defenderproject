@@ -65,6 +65,53 @@ test("reacquisition timeout fails closed", () => {
   assert.equal(result.reacquired, 0);
 });
 
+test("reacquisition checks swept collisions between active drones", () => {
+  const drones = recommendSwarm("baseline-direct");
+  drones[1].role = "primary";
+  drones[1].position = [0, 0];
+  const result = simulateSwarm(drones, "baseline-direct", {
+    faultSteps: [0], reacquire: true, maxSteps: 1,
+  });
+  assert.equal(result.status, "COLLISION_HOLD");
+  assert.equal(result.collision_events, 1);
+  assert.equal(result.closest_pair_distance_m, 0);
+  assert.equal(result.hardware_actuation_authorized, false);
+});
+
+test("reacquisition applies non-collision separation constraints", () => {
+  const drones = recommendSwarm("baseline-direct");
+  drones[1].role = "primary";
+  drones[1].position = [4, 0];
+  const result = simulateSwarm(drones, "baseline-direct", {
+    faultSteps: [0], reacquire: true, maxSteps: 1,
+  });
+  assert.equal(result.status, "TIMEOUT");
+  assert.equal(result.collision_events, 0);
+  assert.equal(result.deconfliction_clamps, 1);
+  assert.ok(result.closest_pair_distance_m < 8);
+});
+
+test("a demoted reserve observes cooldown during multi-drone handoffs", () => {
+  const drones = recommendSwarm("baseline-direct");
+  drones[0].position = [200, 0];
+  drones[0].velocity = [28, 0];
+  drones[1].position = [400, 0];
+  drones[1].velocity = [28, 0];
+  drones[1].handoff_cooldown_s = 0.2;
+  drones.push({ ...drones[1], drone_id: "CHARLIE", position: [600, 0] });
+  const result = simulateSwarm(drones, "baseline-direct", { maxSteps: 82 });
+  assert.equal(result.drones[1].handoffs, 1);
+  assert.equal(result.drones[1].status, "STALLED");
+  assert.equal(result.drones[2].handoffs, 1);
+  assert.equal(result.drones[2].active, true);
+});
+
+test("handoff cooldown configuration must be finite and positive", () => {
+  const drones = recommendSwarm("baseline-direct");
+  drones[1].handoff_cooldown_s = Number.NaN;
+  assert.equal(simulateSwarm(drones, "baseline-direct").status, "INVALID");
+});
+
 test("projection is deterministic", () => {
   assert.deepEqual(projectSwarm([0, 0]), [400, 225]);
 });

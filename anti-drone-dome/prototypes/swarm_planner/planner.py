@@ -12,6 +12,9 @@ from dataclasses import asdict, dataclass
 import numpy as np
 
 
+COOLDOWN_EPSILON_S = 1e-9
+
+
 @dataclass(frozen=True)
 class DroneConfig:
     drone_id: str
@@ -158,12 +161,20 @@ class SwarmPlanner:
         desired_velocity = r_hat * desired_speed
         return self._clip(3.0 * (desired_velocity - state.velocity), config.max_acceleration_mps2)
 
+    def _demote(self, state, status):
+        state.active = False
+        state.status = status
+        state.cooldown_remaining_s = state.config.handoff_cooldown_s
+        self.aborted_drones += 1
+
     def _promote_reserve(self, state):
-        if state.active or state.cooldown_remaining_s > 0.0 or state.energy_spent_j >= state.config.energy_budget:
+        if state.active or state.cooldown_remaining_s > COOLDOWN_EPSILON_S or state.energy_spent_j >= state.config.energy_budget:
             return
         state.active = True
         state.status = "PURSUING"
         state.mode = "PD_FALLBACK"
+        state.stall_steps = 0
+        state.cooldown_remaining_s = 0.0
         state.handoffs += 1
         self.handoff_events += 1
 
@@ -180,9 +191,7 @@ class SwarmPlanner:
         progress = np.linalg.norm(r_vec) < np.linalg.norm(self._aimpoint(primary) - primary.previous_position)
         primary.stall_steps = 0 if progress else primary.stall_steps + 1
         if primary.stall_steps >= 40:
-            primary.active = False
-            primary.status = "STALLED"
-            self.aborted_drones += 1
+            self._demote(primary, "STALLED")
             for state in self.states:
                 if state.config.role == "reserve":
                     self._promote_reserve(state)
@@ -198,6 +207,26 @@ class SwarmPlanner:
         fraction = 0.0 if denominator <= 1e-12 else float(np.clip(np.dot(b0 - a0, relative) / denominator, 0.0, 1.0))
         return float(np.linalg.norm((a0 + fraction * delta_a) - (b0 + fraction * delta_b)))
 
+    def _apply_separation_constraints(self):
+        for index, left in enumerate(self.states):
+            for right in self.states[index + 1:]:
+                distance = self._swept_distance(
+                    left.previous_position, left.position, right.previous_position, right.position,
+                )
+                self.closest_pair_distance_m = min(self.closest_pair_distance_m, distance)
+                if distance < self.min_separation_m:
+                    self.deconfliction_clamps += 1
+                    if distance < 1.0:
+                        self.collision_events += 1
+                        self.status = "COLLISION_HOLD"
+                        return
+                    separation = left.position - right.position
+                    norm = float(np.linalg.norm(separation))
+                    if norm > 1e-9:
+                        correction = separation / norm * 0.5
+                        left.position = left.position + correction
+                        right.position = right.position - correction
+
     def _reacquire(self):
         if not self.reacquire_active:
             self.reacquire_active = True
@@ -209,6 +238,8 @@ class SwarmPlanner:
             self.status = "REACQUIRE_FAILED"
             return
         center = self.target_position.copy()
+        for state in self.states:
+            state.previous_position = state.position.copy()
         for index, state in enumerate(self.states):
             if not state.active:
                 continue
@@ -224,11 +255,13 @@ class SwarmPlanner:
                 state.velocity = self._clip(
                     3.0 * (desired - state.velocity), state.config.max_acceleration_mps2
                 )
-            state.previous_position = state.position.copy()
             state.position = state.position + state.velocity * self.dt
             energy = (0.15 + 0.85 * float(np.linalg.norm(state.velocity) / state.config.max_speed_mps)) * self.dt
             state.energy_spent_j += energy
             self.total_energy_spent_j += energy
+        self._apply_separation_constraints()
+        if self.status != "RUNNING":
+            return
         self.step_index += 1
         self.time_s += self.dt
 
@@ -284,27 +317,10 @@ class SwarmPlanner:
             state.energy_spent_j += energy
             self.total_energy_spent_j += energy
             if state.energy_spent_j >= state.config.energy_budget:
-                state.active = False
-                state.status = "ENERGY_EXHAUSTED"
-                self.aborted_drones += 1
-        for index, left in enumerate(self.states):
-            for right in self.states[index + 1:]:
-                distance = self._swept_distance(
-                    left.previous_position, left.position, right.previous_position, right.position,
-                )
-                self.closest_pair_distance_m = min(self.closest_pair_distance_m, distance)
-                if distance < self.min_separation_m:
-                    self.deconfliction_clamps += 1
-                    if distance < 1.0:
-                        self.collision_events += 1
-                        self.status = "COLLISION_HOLD"
-                        return self.summary()
-                    separation = left.position - right.position
-                    norm = float(np.linalg.norm(separation))
-                    if norm > 1e-9:
-                        correction = separation / norm * 0.5
-                        left.position = left.position + correction
-                        right.position = right.position - correction
+                self._demote(state, "ENERGY_EXHAUSTED")
+        self._apply_separation_constraints()
+        if self.status != "RUNNING":
+            return self.summary()
         for state in self.states:
             if state.active and float(np.linalg.norm(self.target_position - state.position)) <= 1.0:
                 state.status = "INTERCEPTED"

@@ -5,6 +5,8 @@ export const SWARM_PROFILES = Object.freeze({
   "agile-pop-up": { position: [85, 15], velocity: [-7, 6], acceleration: [1, -0.5], confidence: 0.8, crosswind: 5, evasion: 15 },
 });
 
+const COOLDOWN_EPSILON_S = 1e-9;
+
 const clampVector = (vector, limit) => {
   const magnitude = Math.hypot(...vector);
   return magnitude > limit ? vector.map((value) => value * limit / magnitude) : vector;
@@ -19,8 +21,8 @@ export function recommendSwarm(profileName) {
       ? ["pd", "pd"]
       : ["pd", "early"];
   return [
-    { drone_id: "ALPHA", role: "primary", law: laws[0], strategy: "corner", position: [0, 0], velocity: [0, 0], max_speed: 28, max_accel: 14, energy_budget: 18000 },
-    { drone_id: "BRAVO", role: "reserve", law: laws[1], strategy: "pursuit", position: [0, 20], velocity: [0, 0], max_speed: 28, max_accel: 14, energy_budget: 18000 },
+    { drone_id: "ALPHA", role: "primary", law: laws[0], strategy: "corner", position: [0, 0], velocity: [0, 0], max_speed: 28, max_accel: 14, energy_budget: 18000, handoff_cooldown_s: 2 },
+    { drone_id: "BRAVO", role: "reserve", law: laws[1], strategy: "pursuit", position: [0, 20], velocity: [0, 0], max_speed: 28, max_accel: 14, energy_budget: 18000, handoff_cooldown_s: 2 },
   ];
 }
 
@@ -29,7 +31,7 @@ function validateDrone(config) {
   if (!["primary", "reserve"].includes(config.role)) return `${config.drone_id}: role must be primary or reserve`;
   if (!["pd", "zem", "early"].includes(config.law)) return `${config.drone_id}: unsupported law`;
   if (!["pursuit", "corner"].includes(config.strategy)) return `${config.drone_id}: unsupported strategy`;
-  for (const key of ["max_speed", "max_accel", "energy_budget"]) {
+  for (const key of ["max_speed", "max_accel", "energy_budget", "handoff_cooldown_s"]) {
     if (!Number.isFinite(config[key]) || config[key] <= 0) return `${config.drone_id}: ${key} must be positive`;
   }
   for (const value of [...config.position, ...config.velocity]) {
@@ -71,6 +73,39 @@ function sweptDistance(a0, a1, b0, b1) {
   return Math.hypot((a0[0] + fraction * da[0]) - (b0[0] + fraction * db[0]), (a0[1] + fraction * da[1]) - (b0[1] + fraction * db[1]));
 }
 
+function applySeparation(states, result) {
+  for (let leftIndex = 0; leftIndex < states.length; leftIndex += 1) {
+    for (let rightIndex = leftIndex + 1; rightIndex < states.length; rightIndex += 1) {
+      const left = states[leftIndex];
+      const right = states[rightIndex];
+      const distance = sweptDistance(left.previousPosition, left.position, right.previousPosition, right.position);
+      result.closest_pair_distance_m = Math.min(result.closest_pair_distance_m, distance);
+      if (distance < 8) {
+        result.deconfliction_clamps += 1;
+        if (distance < 1) {
+          result.collision_events += 1;
+          result.status = "COLLISION_HOLD";
+          return false;
+        }
+        const separation = left.position.map((value, index) => value - right.position[index]);
+        const norm = Math.hypot(...separation);
+        if (norm > 1e-9) {
+          left.position = left.position.map((value, index) => value + separation[index] / norm * 0.5);
+          right.position = right.position.map((value, index) => value - separation[index] / norm * 0.5);
+        }
+      }
+    }
+  }
+  return true;
+}
+
+function demoteDrone(state, status, result) {
+  state.active = false;
+  state.status = status;
+  state.cooldown = state.config.handoff_cooldown_s;
+  result.aborted_drones += 1;
+}
+
 function reacquireSearch(states, target, result, dt) {
   if (!result.reacquireActive) {
     result.reacquireActive = true;
@@ -83,6 +118,7 @@ function reacquireSearch(states, target, result, dt) {
     result.status = "REACQUIRE_FAILED";
     return;
   }
+  for (const state of states) state.previousPosition = [...state.position];
   for (const [index, state] of states.entries()) {
     if (!state.active) continue;
     state.status = "REACQUIRE";
@@ -96,13 +132,13 @@ function reacquireSearch(states, target, result, dt) {
       const desired = delta.map((value) => value / distance * state.config.max_speed);
       state.velocity = clampVector(desired.map((value, index) => 3 * (value - state.velocity[index])), state.config.max_accel);
     }
-    state.previousPosition = [...state.position];
     state.position = state.position.map((value, axis) => value + state.velocity[axis] * dt);
     const energy = (0.15 + 0.85 * Math.hypot(...state.velocity) / state.config.max_speed) * dt;
     state.energy += energy;
     result.total_energy_spent_j += energy;
     state.path.push([...state.position]);
   }
+  if (!applySeparation(states, result)) return;
   result.time_s += dt;
 }
 
@@ -186,11 +222,13 @@ export function simulateSwarm(configs, profileName, { faultSteps = [], maxSteps 
     for (const state of states) if (state.active) state.status = "PURSUING";
     const primary = states.find((state) => state.active);
     if (!primary) {
-      const reserve = states.find((state) => state.config.role === "reserve" && !state.active && state.cooldown <= 0 && state.energy < state.config.energy_budget);
+      const reserve = states.find((state) => state.config.role === "reserve" && !state.active && state.cooldown <= COOLDOWN_EPSILON_S && state.energy < state.config.energy_budget);
       if (reserve) {
         reserve.active = true;
         reserve.status = "PURSUING";
         reserve.mode = "PD_FALLBACK";
+        reserve.stallSteps = 0;
+        reserve.cooldown = 0;
         reserve.handoffs += 1;
         result.handoff_events += 1;
       }
@@ -198,11 +236,7 @@ export function simulateSwarm(configs, profileName, { faultSteps = [], maxSteps 
       const aim = target.position.map((value, index) => value + target.velocity[index] * (primary.config.strategy === "corner" ? 1 : 0));
       const progress = Math.hypot(...aim.map((value, index) => value - primary.position[index])) < Math.hypot(...aim.map((value, index) => value - primary.previousPosition[index]));
       primary.stallSteps = progress ? 0 : primary.stallSteps + 1;
-      if (primary.stallSteps >= 40) {
-        primary.active = false;
-        primary.status = "STALLED";
-        result.aborted_drones += 1;
-      }
+      if (primary.stallSteps >= 40) demoteDrone(primary, "STALLED", result);
     }
     for (const state of states) {
       state.cooldown = Math.max(0, state.cooldown - dt);
@@ -214,37 +248,10 @@ export function simulateSwarm(configs, profileName, { faultSteps = [], maxSteps 
       const energy = (0.15 + 0.85 * Math.hypot(...acc) / state.config.max_accel) * dt;
       state.energy += energy;
       result.total_energy_spent_j += energy;
-      if (state.energy >= state.config.energy_budget) {
-        state.active = false;
-        state.status = "ENERGY_EXHAUSTED";
-        result.aborted_drones += 1;
-      }
+      if (state.energy >= state.config.energy_budget) demoteDrone(state, "ENERGY_EXHAUSTED", result);
       state.path.push([...state.position]);
     }
-    for (let leftIndex = 0; leftIndex < states.length; leftIndex += 1) {
-      for (let rightIndex = leftIndex + 1; rightIndex < states.length; rightIndex += 1) {
-        const left = states[leftIndex];
-        const right = states[rightIndex];
-        const distance = sweptDistance(left.previousPosition, left.position, right.previousPosition, right.position);
-        result.closest_pair_distance_m = Math.min(result.closest_pair_distance_m, distance);
-        if (distance < 8) {
-          result.deconfliction_clamps += 1;
-          if (distance < 1) {
-            result.collision_events += 1;
-            result.status = "COLLISION_HOLD";
-            break;
-          }
-          const separation = left.position.map((value, index) => value - right.position[index]);
-          const norm = Math.hypot(...separation);
-          if (norm > 1e-9) {
-            left.position = left.position.map((value, index) => value + separation[index] / norm * 0.5);
-            right.position = right.position.map((value, index) => value - separation[index] / norm * 0.5);
-          }
-        }
-      }
-      if (result.status !== "RUNNING") break;
-    }
-    if (result.status !== "RUNNING") break;
+    if (!applySeparation(states, result)) break;
     for (const state of states) {
       if (state.active && Math.hypot(...target.position.map((value, index) => value - state.position[index])) <= 1) {
         state.status = "INTERCEPTED";

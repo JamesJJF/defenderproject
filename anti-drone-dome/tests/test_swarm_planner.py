@@ -127,6 +127,80 @@ def test_reacquisition_timeout_fails_closed():
     assert report["reacquired"] == 0
 
 
+def test_reacquisition_checks_swept_collision_between_active_drones():
+    threat = ThreatProfile(position_m=(1000.0, 0.0), velocity_mps=(0.0, 0.0))
+    drones = (DroneConfig("A"), DroneConfig("B"))
+    planner = SwarmPlanner(drones, threat, reacquire_enabled=True)
+    report = planner.step(target_detected=False)
+    assert report["status"] == "COLLISION_HOLD"
+    assert report["collision_events"] == 1
+    assert report["closest_pair_distance_m"] == pytest.approx(0.0)
+    assert report["hardware_actuation_authorized"] is False
+
+
+def test_reacquisition_applies_non_collision_separation_constraints():
+    threat = ThreatProfile(position_m=(1000.0, 0.0), velocity_mps=(0.0, 0.0))
+    drones = (DroneConfig("A"), DroneConfig("B", position_m=(4.0, 0.0)))
+    planner = SwarmPlanner(drones, threat, reacquire_enabled=True)
+    report = planner.step(target_detected=False)
+    assert report["status"] == "RUNNING"
+    assert report["collision_events"] == 0
+    assert report["deconfliction_clamps"] == 1
+    assert report["closest_pair_distance_m"] < planner.min_separation_m
+
+
+def test_demoted_reserve_observes_cooldown_during_four_drone_handoffs():
+    threat = ThreatProfile(position_m=(1000.0, 0.0), velocity_mps=(0.0, 0.0))
+    drones = (
+        DroneConfig("A", max_speed_mps=0.001),
+        DroneConfig("B", role="reserve", position_m=(0.0, 20.0), max_speed_mps=0.001, handoff_cooldown_s=0.2),
+        DroneConfig("C", role="reserve", position_m=(0.0, 40.0), max_speed_mps=0.001, handoff_cooldown_s=0.2),
+        DroneConfig("D", role="reserve", position_m=(0.0, 60.0), max_speed_mps=0.001, handoff_cooldown_s=0.2),
+    )
+    planner = SwarmPlanner(drones, threat, dt=0.05)
+    planner.states[0].stall_steps = 40
+    planner.step()
+    assert planner.states[1].active is True
+    planner.states[1].stall_steps = 40
+    planner.states[1].previous_position = planner.states[1].position + np.array([1.0, 0.0])
+    planner.step()
+    assert planner.states[1].active is False
+    assert planner.states[1].cooldown_remaining_s > 0.0
+    assert planner.states[2].active is True
+    assert planner.states[3].active is False
+    planner.states[2].stall_steps = 40
+    planner.states[2].previous_position = planner.states[2].position + np.array([1.0, 0.0])
+    planner.step()
+    assert planner.states[3].active is True
+    planner.states[3].stall_steps = 40
+    planner.states[3].previous_position = planner.states[3].position + np.array([1.0, 0.0])
+    planner.step()
+    assert not any(state.active for state in planner.states)
+    planner.step()
+    assert not any(state.active for state in planner.states)
+    planner.step()
+    assert planner.states[1].active is True
+    assert planner.states[1].handoffs == 2
+    assert planner.states[2].active is False
+    assert planner.states[3].active is False
+    planner.states[1].previous_position = planner.states[1].position + np.array([1.0, 0.0])
+    planner.step()
+    assert planner.states[1].active is True
+    assert planner.states[1].stall_steps == 1
+
+
+def test_energy_exhaustion_starts_configured_handoff_cooldown():
+    threat = ThreatProfile(position_m=(1000.0, 0.0), velocity_mps=(0.0, 0.0))
+    drones = (
+        DroneConfig("A", energy_budget=0.01, handoff_cooldown_s=0.3),
+        DroneConfig("B", role="reserve", position_m=(0.0, 20.0)),
+    )
+    planner = SwarmPlanner(drones, threat)
+    planner.step()
+    assert planner.states[0].status == "ENERGY_EXHAUSTED"
+    assert planner.states[0].cooldown_remaining_s == pytest.approx(0.3)
+
+
 def test_prototype_has_no_production_imports():
     source = (
         Path(__file__).parents[1] / "prototypes" / "swarm_planner" / "planner.py"
