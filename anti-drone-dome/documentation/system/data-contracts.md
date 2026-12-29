@@ -54,6 +54,7 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.gate-policy-ab.v1` | Standalone gate-policy A/B | Age-only versus full gate decisions, hold/reset reasons, and no-actuation boundary |
 | `aegis.camera-replay-ab.v1` | Standalone camera replay prototype | Bounded delay/dropout trace, consecutive delivered IDs, source capture times, arrival-reset versus capture-time freshness, and consistency checksum |
 | `aegis.camera-replay-validation.v1` | Standalone camera replay verifier | Deterministic trace/summary/checksum consistency, explicit proof limits, and no-actuation boundary |
+| `aegis.selector-objective-evaluation.v1` | Standalone early-crosswind selector | Independent interception, duration, energy, and saturation gates with no weighted-score hiding |
 
 ## Tactical UDP
 

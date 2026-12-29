@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from ml.controllers import APNController
 from ml.stress_scenarios import load_campaign
 from scripts.benchmark_controllers import run_episode
+from scripts.early_selector_controller import EarlySelectorController
 from validation.failure_analysis import analyze_campaign
 
 
@@ -120,7 +121,7 @@ def main():
     )
     parser.add_argument("--repeats", type=int, default=100)
     parser.add_argument(
-        "--terminal-law", default="pd", choices=("pd", "zem", "auto"),
+        "--terminal-law", default="pd", choices=("pd", "zem", "auto", "early"),
         help="Terminal guidance law under test.",
     )
     parser.add_argument("--seed", type=int, default=1000)
@@ -130,7 +131,11 @@ def main():
         parser.error("--repeats must be positive")
 
     campaign = load_campaign(args.campaign)
-    controller = APNController(terminal_law=args.terminal_law)
+    controller = (
+        EarlySelectorController()
+        if args.terminal_law == "early"
+        else APNController(terminal_law=args.terminal_law)
+    )
     episodes = []
     for case_index, case in enumerate(campaign["cases"]):
         for repeat in range(args.repeats):
@@ -153,6 +158,7 @@ def main():
         "campaign_id": campaign["campaign_id"],
         "campaign_schema": campaign["schema"],
         "controller": "APN",
+        "terminal_law": args.terminal_law,
         "seed_start": args.seed,
         "repeats_per_case": args.repeats,
         "total_episodes": len(episodes),
