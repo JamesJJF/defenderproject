@@ -41,6 +41,9 @@ def test_report_preserves_shadow_boundary_and_paired_metrics():
     assert report["source_revision"] == "test-revision"
     assert set(report["scenarios"]) == {"cv", "ca", "ct"}
     assert len(report["episodes"]) == 3
+    assert report["evaluation_configuration"]["dt_s"] == [0.05]
+    assert report["evaluation_configuration"]["seeds"] == [1000, 1001, 1002]
+    assert report["evaluation_configuration"]["steps_per_episode"] == [80]
     assert report["controller_changes_authorized"] is False
     assert report["production_integration"] is False
     assert report["hardware_actuation_authorized"] is False
@@ -50,6 +53,9 @@ def test_report_preserves_shadow_boundary_and_paired_metrics():
             assert math.isfinite(scenario[estimator]["position_rmse_m"])
             assert math.isfinite(scenario[estimator]["velocity_rmse_mps"])
             assert scenario[estimator]["update_ms"]["max"] >= 0.0
+            assert scenario[estimator]["position_error_max_m"] >= scenario[estimator]["position_error_mean_m"]
+            assert scenario[estimator]["position_error_std_m"] >= 0.0
+        assert 0.0 <= scenario["candidate"]["nees_coverage_fraction"] <= 1.0
         consistency = scenario["candidate_consistency"]
         assert consistency["nees_p95_within_limit"] == (
             scenario["candidate"]["nees_p95"] <= consistency["nees_limit"]

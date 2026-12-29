@@ -146,15 +146,28 @@ report; synthetic ground truth is not physical-sensor evidence.
 
 ### Metrics and decision limits
 
-- Position/velocity RMSE and p95 errors, paired sample for sample after warm-up.
-- NEES p50/p95 with the candidate's configured limit and an explicit consistency
-  result. Baseline NEES has six states; candidate NEES has seven, so their raw
-  values are not interchangeable.
+- Position/velocity RMSE, mean, standard deviation, p95, and maximum errors,
+  paired sample for sample after warm-up.
+- NEES p50/p95 and coverage with the candidate's configured limit and an explicit
+  consistency result. Baseline NEES has six states; candidate NEES has seven, so
+  their raw values are not interchangeable. CT acceleration and its covariance
+  use the derived `omega * [-vy, vx]` mapping; singular nullspace residuals are
+  `null`, not silently regularized.
 - Freshness, accepted/rejected/invalid samples, model transitions, and dominant
   model.
 - p50/p95/p99/max host update time. Baseline timing includes every predict/update
   step; candidate timing covers measurement updates only. These are not
   like-for-like Orin latency measurements.
+
+For held-out generalization, use a different seed range and recording rate while
+retaining the exact report configuration:
+
+```bash
+python3 -m prototypes.imm_estimator.ab_benchmark \
+  --clean --seed-start 5000 --seeds 30 --steps 240 --dt 0.025 \
+  --source-revision "$(git rev-parse HEAD)" \
+  --output "$OUT/imm-track-held-out-25ms.json"
+```
 
 `candidate_consistency.controller_review_allowed` is always `false` in this
 prototype. A NEES p95 above the configured limit is a consistency blocker even

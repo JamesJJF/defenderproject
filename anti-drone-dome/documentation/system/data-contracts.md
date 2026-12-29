@@ -57,7 +57,7 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.selector-objective-evaluation.v1` | Standalone early-crosswind selector | Independent interception, duration, energy, and saturation gates with no weighted-score hiding |
 | `aegis.imm-estimate.v1` | Standalone CV/CA/CT estimator | Bounded state, covariance, model probabilities, and no-actuation boundary |
 | `aegis.imm-health.v1` | Standalone CV/CA/CT estimator | Freshness, NIS/error, and acceptance/rejection counters |
-| `aegis.imm-consistency.v1` | Standalone CV/CA/CT estimator | Per-model and fused NEES and consistency limit |
+| `aegis.imm-consistency.v1` | Standalone CV/CA/CT estimator | Per-model and fused NEES, derived-CT acceleration covariance, consistency limit, and null for undefined singular-nullspace residuals |
 | `aegis.imm-estimator-benchmark.v1` | Standalone estimator benchmark | Deterministic model outputs and host update-time distributions |
 | `aegis.shadow-track-sample.v1` | Offline shadow-estimator replay | Recording identity, fixed timestep, nullable XY measurement, variance, offline truth, and impairment provenance |
 | `aegis.imm-track-ab.v1` | Paired shadow-estimator benchmark | Baseline/candidate RMSE, NEES, freshness, rejection counters, consistency gate, raw timing, and no-controller-change boundary |

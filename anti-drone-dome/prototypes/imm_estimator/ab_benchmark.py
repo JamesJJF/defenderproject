@@ -143,7 +143,7 @@ def _timing(values):
     }
 
 
-def _metrics(series, timings):
+def _metrics(series, timings, *, nees_limit=None):
     if not series:
         raise ValueError("no evaluated samples after warm-up")
     position = np.array([item["position_error_m"] for item in series])
@@ -152,12 +152,22 @@ def _metrics(series, timings):
     return {
         "evaluated_samples": len(series),
         "position_rmse_m": float(np.sqrt(np.mean(position ** 2))),
+        "position_error_mean_m": float(np.mean(position)),
+        "position_error_std_m": float(np.std(position)),
         "position_error_p95_m": float(np.percentile(position, 95)),
+        "position_error_max_m": float(np.max(position)),
         "velocity_rmse_mps": float(np.sqrt(np.mean(velocity ** 2))),
+        "velocity_error_mean_mps": float(np.mean(velocity)),
+        "velocity_error_std_mps": float(np.std(velocity)),
         "velocity_error_p95_mps": float(np.percentile(velocity, 95)),
+        "velocity_error_max_mps": float(np.max(velocity)),
         "nees_p50": float(np.percentile(nees, 50)) if nees else None,
         "nees_p95": float(np.percentile(nees, 95)) if nees else None,
         "nees_valid_samples": len(nees),
+        "nees_coverage_fraction": (
+            float(np.mean(np.asarray(nees) <= nees_limit))
+            if nees and nees_limit is not None else None
+        ),
         "fresh_fraction": float(np.mean([item["fresh"] for item in series])),
         "update_ms": _timing(timings),
     }
@@ -233,7 +243,7 @@ def run_episode(scenario_id, seed, samples, *, stale_timeout_s=0.12):
         series["candidate"].append({
             "position_error_m": float(np.linalg.norm(truth[:2] - candidate_position)),
             "velocity_error_mps": float(np.linalg.norm(truth[2:4] - candidate_velocity)),
-            "nees": candidate_nees if math.isfinite(candidate_nees) else None,
+            "nees": candidate_nees if candidate_nees is not None and math.isfinite(candidate_nees) else None,
             "fresh": health["fresh"],
         })
     final_health = candidate.health(samples[-1]["timestamp_s"])
@@ -270,9 +280,9 @@ def build_report(episodes, *, source_revision="unversioned-host-run"):
         candidate_series = [sample for item in items for sample in item["series"]["candidate"]]
         baseline_timing = [value for item in items for value in item["timings"]["baseline"]]
         candidate_timing = [value for item in items for value in item["timings"]["candidate"]]
-        baseline = _metrics(baseline_series, baseline_timing)
-        candidate = _metrics(candidate_series, candidate_timing)
         nees_limit = IMMConfig().nees_limit
+        baseline = _metrics(baseline_series, baseline_timing)
+        candidate = _metrics(candidate_series, candidate_timing, nees_limit=nees_limit)
         consistency_pass = candidate["nees_p95"] is not None and candidate["nees_p95"] <= nees_limit
         scenarios[scenario] = {
             "episodes": len(items),
@@ -303,7 +313,10 @@ def build_report(episodes, *, source_revision="unversioned-host-run"):
             "scenario_id": result["scenario_id"],
             "seed": result["seed"],
             "baseline": _metrics(result["series"]["baseline"], result["timings"]["baseline"]),
-            "candidate": _metrics(result["series"]["candidate"], result["timings"]["candidate"]),
+            "candidate": _metrics(
+                result["series"]["candidate"], result["timings"]["candidate"],
+                nees_limit=IMMConfig().nees_limit,
+            ),
             "candidate_accepted": result["candidate_accepted"],
             "candidate_rejected": result["candidate_rejected"],
             "candidate_invalid": result["candidate_invalid"],
@@ -318,6 +331,11 @@ def build_report(episodes, *, source_revision="unversioned-host-run"):
         "schema": REPORT_SCHEMA,
         "source_revision": source_revision,
         "mode": "offline-shadow-paired-recording",
+        "evaluation_configuration": {
+            "dt_s": sorted({samples[0]["dt_s"] for _, _, samples in episodes}),
+            "seeds": sorted({seed for _, seed, _ in episodes}),
+            "steps_per_episode": sorted({len(samples) for _, _, samples in episodes}),
+        },
         "recording_variant": variants.pop() if len(variants) == 1 else "mixed",
         "scenarios": scenarios,
         "episodes": episode_reports,
@@ -338,7 +356,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--replay", type=Path, help="JSONL of aegis.shadow-track-sample.v1 records")
     parser.add_argument("--seeds", type=int, default=30)
+    parser.add_argument("--seed-start", type=int, default=1000)
     parser.add_argument("--steps", type=int, default=240)
+    parser.add_argument("--dt", type=float, default=0.05)
     parser.add_argument("--clean", action="store_true", help="Disable synthetic dropouts and outliers")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--source-revision", default="unversioned-host-run")
@@ -348,11 +368,16 @@ def main():
     else:
         if not 1 <= args.seeds <= 10000 or not 2 <= args.steps <= 100000:
             parser.error("--seeds must be in 1..10000 and --steps in 2..100000")
+        if args.seed_start < 0 or not math.isfinite(args.dt) or args.dt <= 0.0:
+            parser.error("--seed-start must be non-negative and --dt must be positive")
         episodes = [
             (
                 model,
-                1000 + seed,
-                generate_recording(model, 1000 + seed, steps=args.steps, impairments=not args.clean),
+                args.seed_start + seed,
+                generate_recording(
+                    model, args.seed_start + seed, steps=args.steps, dt=args.dt,
+                    impairments=not args.clean,
+                ),
             )
             for model in _MODELS
             for seed in range(args.seeds)
