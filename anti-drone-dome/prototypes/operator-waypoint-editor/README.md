@@ -15,7 +15,8 @@ The lower panel adds two-to-four-drone configuration and animated pursuit/corner
 
 - Select baseline, crosswind, degraded, or agile threat priors and apply deterministic role/law recommendations.
 - Configure each drone's primary/reserve role, PD/ZEM/EARLY law, pursuit/corner strategy, and starting position.
-- Add or remove drones, inject a three-step communication hold, and inspect total energy, handoffs, deconfliction clamps, closest pair distance, collisions, and aborts.
+- Add or remove drones, inject a three-step communication hold, and inspect total energy, handoffs, deconfliction clamps, reacquisition events/recovery, closest pair distance, collisions, and aborts.
+- Enable bounded reacquisition to search around the last valid track with per-drone phase offsets, recover on valid measurement, and fail closed on timeout.
 - Collision holds and invalid configurations stop the simulation; communication holds pause motion before valid recovery.
 
 The Python-authoritative equivalent is `prototypes/swarm_planner/planner.py`. Both implementations are decision-support prototypes only: priors influence controller behavior, not target selection. No mission commit, actuation, arming, or flight authorization occurs.

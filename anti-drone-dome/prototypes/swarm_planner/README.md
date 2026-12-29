@@ -13,7 +13,9 @@ Decision-support simulation for two to four drones. No autonomous target selecti
 
 `recommended_swarm()` assigns complementary laws from threat confidence, crosswind, and evasion. Priors influence controller behavior, not target selection.
 
-`aegis.swarm-mission.v1` reports each drone's state plus total energy, handoffs, deconfliction clamps, communication holds, closest pair distance, collision events, and aborts. Continuous swept collision checks are included. Communication holds pause movement and valid measurements recover pursuit.
+`aegis.swarm-mission.v1` reports each drone's state plus total energy, handoffs, deconfliction clamps, communication holds, reacquisition events/recovery, closest pair distance, collision events, and aborts. Continuous swept collision checks are included. Communication holds pause movement and valid measurements recover pursuit.
+
+Optional bounded reacquisition (`reacquire_enabled=True`) searches a growing offset pattern around the last valid track with per-drone phase offsets. Recovery requires a valid measurement, never fabricates freshness, and never increments twice for the same loss episode. `reacquire_timeout_steps` bounds the search and produces `REACQUIRE_FAILED` when exhausted.
 
 ## Run and test
 

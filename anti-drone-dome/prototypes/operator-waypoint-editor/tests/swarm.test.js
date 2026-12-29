@@ -50,6 +50,21 @@ test("invalid configurations fail closed", () => {
   assert.equal(simulateSwarm(noPrimary, "baseline-direct").status, "INVALID");
 });
 
+test("reacquisition searches and recovers without duplicate events", () => {
+  const result = simulateSwarm(recommendSwarm("baseline-direct"), "baseline-direct", { faultSteps: [0, 1], reacquire: true });
+  assert.equal(result.reacquire_events, 1);
+  assert.equal(result.reacquired, 1);
+  assert.equal(result.reacquire_steps, 0);
+});
+
+test("reacquisition timeout fails closed", () => {
+  const result = simulateSwarm(recommendSwarm("baseline-direct"), "baseline-direct", {
+    faultSteps: [0, 1, 2], reacquire: true, reacquireTimeoutSteps: 2,
+  });
+  assert.equal(result.status, "REACQUIRE_FAILED");
+  assert.equal(result.reacquired, 0);
+});
+
 test("projection is deterministic", () => {
   assert.deepEqual(projectSwarm([0, 0]), [400, 225]);
 });

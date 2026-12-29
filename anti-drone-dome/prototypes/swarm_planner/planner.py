@@ -77,11 +77,15 @@ class DroneState:
 class SwarmPlanner:
     """Bounded deterministic multi-drone simulator with explicit safety telemetry."""
 
-    def __init__(self, drones, threat, *, min_separation_m=8.0, max_steps=2400, dt=0.05):
+    def __init__(self, drones, threat, *, min_separation_m=8.0, max_steps=2400, dt=0.05, reacquire_enabled=False, reacquire_timeout_steps=200):
         if not 2 <= len(drones) <= 4:
             raise ValueError("two to four drones are required")
         if min_separation_m <= 0.0 or max_steps <= 0 or dt <= 0.0:
             raise ValueError("separation, steps, and dt must be positive")
+        if not isinstance(reacquire_enabled, bool) or not isinstance(reacquire_timeout_steps, int) or reacquire_timeout_steps <= 0:
+            raise ValueError("reacquire_enabled and a positive integer timeout are required")
+        self.reacquire_enabled = reacquire_enabled
+        self.reacquire_timeout_steps = reacquire_timeout_steps
         self.threat = threat
         self.min_separation_m = float(min_separation_m)
         self.max_steps = int(max_steps)
@@ -115,6 +119,10 @@ class SwarmPlanner:
         self.closest_pair_distance_m = float("inf")
         self.collision_events = 0
         self.stale_steps = 0
+        self.reacquire_active = False
+        self.reacquire_steps = 0
+        self.reacquire_events = 0
+        self.reacquired = 0
 
     def _aimpoint(self, state):
         lead_time = 1.0 if state.config.strategy == "corner" else 0.0
@@ -190,6 +198,40 @@ class SwarmPlanner:
         fraction = 0.0 if denominator <= 1e-12 else float(np.clip(np.dot(b0 - a0, relative) / denominator, 0.0, 1.0))
         return float(np.linalg.norm((a0 + fraction * delta_a) - (b0 + fraction * delta_b)))
 
+    def _reacquire(self):
+        if not self.reacquire_active:
+            self.reacquire_active = True
+            self.reacquire_steps = 0
+            self.reacquire_events += 1
+        self.reacquire_steps += 1
+        self.comm_fault_holds += 1
+        if self.reacquire_steps > self.reacquire_timeout_steps:
+            self.status = "REACQUIRE_FAILED"
+            return
+        center = self.target_position.copy()
+        for index, state in enumerate(self.states):
+            if not state.active:
+                continue
+            state.status = "REACQUIRE"
+            state.mode = "REACQUIRE"
+            angle = self.reacquire_steps * 0.35 + index * math.pi
+            radius = min(5.0 + 0.5 * self.reacquire_steps, 30.0 + 5.0 * index)
+            aim = center + np.array([math.cos(angle) * radius, math.sin(angle) * radius])
+            delta = aim - state.position
+            distance = float(np.linalg.norm(delta))
+            if distance > 1e-9:
+                desired = delta / distance * state.config.max_speed_mps
+                state.velocity = self._clip(
+                    3.0 * (desired - state.velocity), state.config.max_acceleration_mps2
+                )
+            state.previous_position = state.position.copy()
+            state.position = state.position + state.velocity * self.dt
+            energy = (0.15 + 0.85 * float(np.linalg.norm(state.velocity) / state.config.max_speed_mps)) * self.dt
+            state.energy_spent_j += energy
+            self.total_energy_spent_j += energy
+        self.step_index += 1
+        self.time_s += self.dt
+
     def step(self, *, target_detected=True, target_measurement=None):
         if self.status != "RUNNING":
             return self.summary()
@@ -198,17 +240,25 @@ class SwarmPlanner:
             return self.summary()
         if not target_detected:
             self.stale_steps += 1
-            self.comm_fault_holds += 1
-            for state in self.states:
-                state.mode = "PD_FALLBACK"
-                state.status = "COMM_HOLD"
-            self.step_index += 1
-            self.time_s += self.dt
+            if self.reacquire_enabled:
+                self._reacquire()
+            else:
+                self.comm_fault_holds += 1
+                for state in self.states:
+                    state.mode = "PD_FALLBACK"
+                    state.status = "COMM_HOLD"
+                self.step_index += 1
+                self.time_s += self.dt
             return self.summary()
         self.stale_steps = 0
+        if self.reacquire_active:
+            self.reacquired += 1
+            self.reacquire_active = False
+            self.reacquire_steps = 0
         for state in self.states:
             if state.active:
                 state.status = "PURSUING"
+                state.mode = "PD_FALLBACK"
         if target_measurement is not None:
             measurement = np.asarray(target_measurement, dtype=float)
             if measurement.shape != (2,) or not np.all(np.isfinite(measurement)):
@@ -278,6 +328,9 @@ class SwarmPlanner:
             "handoff_events": self.handoff_events,
             "deconfliction_clamps": self.deconfliction_clamps,
             "comm_fault_holds": self.comm_fault_holds,
+            "reacquire_events": self.reacquire_events,
+            "reacquired": self.reacquired,
+            "reacquire_steps": self.reacquire_steps,
             "aborted_drones": self.aborted_drones,
             "closest_pair_distance_m": self.closest_pair_distance_m,
             "collision_events": self.collision_events,
