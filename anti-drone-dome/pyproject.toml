@@ -59,6 +59,7 @@ packages = [
     "prototypes.camera_replay", "prototypes.crosswind_selector",
     "prototypes.imm_estimator", "prototypes.swarm_planner",
     "prototypes.deferred_queue",
+    "prototypes.spacetime_astar",
 ]
 py-modules = ["main", "config", "scenarios", "run_sim"]
 

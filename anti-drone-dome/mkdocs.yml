@@ -109,6 +109,7 @@ nav:
       - Asynchronous recording writer: validation/async-recording-writer.md
       - Deferred-queue A/B matrix: validation/deferred-queue-ab.md
       - Observation and A* prototypes: validation/observation-navigation-prototypes.md
+      - Space-time versus sparse A*: validation/spacetime-astar-ab.md
       - Observation-policy campaign: validation/observation-policy-campaign.md
       - Current evidence: results/current-evidence.md
   - Operations:
