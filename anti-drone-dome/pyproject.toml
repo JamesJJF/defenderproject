@@ -56,6 +56,7 @@ packages = [
     "comms", "dome", "guidance", "hardware", "integration",
     "ml", "sensors", "sim", "swarm", "validation", "viz",
     "prototypes", "prototypes.stereo_depth", "prototypes.gate_policy",
+    "prototypes.camera_replay",
 ]
 py-modules = ["main", "config", "scenarios", "run_sim"]
 

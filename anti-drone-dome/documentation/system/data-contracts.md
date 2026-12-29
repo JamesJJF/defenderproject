@@ -52,6 +52,8 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.px4-transport-validation.v1` | PX4 transport manifest validator | Topic counts, pending/measured evidence state, and offboard/actuation-disabled boundary |
 | `aegis.stereo-depth-ab.v1` | Standalone stereo-depth prototype | Raw/confidence-masked coverage, disparity/depth errors, invalid samples, and host-only timing |
 | `aegis.gate-policy-ab.v1` | Standalone gate-policy A/B | Age-only versus full gate decisions, hold/reset reasons, and no-actuation boundary |
+| `aegis.camera-replay-ab.v1` | Standalone camera replay prototype | Bounded delay/dropout trace, consecutive delivered IDs, source capture times, arrival-reset versus capture-time freshness, and consistency checksum |
+| `aegis.camera-replay-validation.v1` | Standalone camera replay verifier | Deterministic trace/summary/checksum consistency, explicit proof limits, and no-actuation boundary |
 
 ## Tactical UDP
 
