@@ -99,6 +99,34 @@ def test_configuration_and_profile_validation():
     }
 
 
+def test_reacquisition_searches_and_recovers_without_duplicate_events():
+    threat = threat_from_profile("baseline-direct")
+    planner = SwarmPlanner(recommended_swarm(threat), threat, reacquire_enabled=True)
+    initial = planner.states[0].position.copy()
+    planner.step(target_detected=False)
+    assert planner.states[0].status == "REACQUIRE"
+    assert planner.reacquire_events == 1
+    assert not np.allclose(planner.states[0].position, initial)
+    planner.step(target_detected=True, target_measurement=(100.0, 0.0))
+    assert planner.reacquired == 1
+    assert planner.states[0].status == "PURSUING"
+    planner.step(target_detected=True, target_measurement=(100.0, 0.0))
+    assert planner.reacquired == 1
+
+
+def test_reacquisition_timeout_fails_closed():
+    threat = threat_from_profile("baseline-direct")
+    planner = SwarmPlanner(
+        recommended_swarm(threat), threat,
+        reacquire_enabled=True, reacquire_timeout_steps=2,
+    )
+    planner.step(target_detected=False)
+    planner.step(target_detected=False)
+    report = planner.step(target_detected=False)
+    assert report["status"] == "REACQUIRE_FAILED"
+    assert report["reacquired"] == 0
+
+
 def test_prototype_has_no_production_imports():
     source = (
         Path(__file__).parents[1] / "prototypes" / "swarm_planner" / "planner.py"

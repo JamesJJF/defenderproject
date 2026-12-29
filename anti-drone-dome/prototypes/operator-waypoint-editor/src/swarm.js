@@ -71,7 +71,42 @@ function sweptDistance(a0, a1, b0, b1) {
   return Math.hypot((a0[0] + fraction * da[0]) - (b0[0] + fraction * db[0]), (a0[1] + fraction * da[1]) - (b0[1] + fraction * db[1]));
 }
 
-export function simulateSwarm(configs, profileName, { faultSteps = [], maxSteps = 2400, dt = 0.05 } = {}) {
+function reacquireSearch(states, target, result, dt) {
+  if (!result.reacquireActive) {
+    result.reacquireActive = true;
+    result.reacquire_steps = 0;
+    result.reacquire_events += 1;
+  }
+  result.reacquire_steps += 1;
+  result.comm_fault_holds += 1;
+  if (result.reacquire_steps > result.reacquire_timeout_steps) {
+    result.status = "REACQUIRE_FAILED";
+    return;
+  }
+  for (const [index, state] of states.entries()) {
+    if (!state.active) continue;
+    state.status = "REACQUIRE";
+    state.mode = "REACQUIRE";
+    const angle = result.reacquire_steps * 0.35 + index * Math.PI;
+    const radius = Math.min(5 + 0.5 * result.reacquire_steps, 30 + 5 * index);
+    const aim = target.position.map((value, axis) => value + (axis === 0 ? Math.cos(angle) : Math.sin(angle)) * radius);
+    const delta = aim.map((value, axis) => value - state.position[axis]);
+    const distance = Math.hypot(...delta);
+    if (distance > 1e-9) {
+      const desired = delta.map((value) => value / distance * state.config.max_speed);
+      state.velocity = clampVector(desired.map((value, index) => 3 * (value - state.velocity[index])), state.config.max_accel);
+    }
+    state.previousPosition = [...state.position];
+    state.position = state.position.map((value, axis) => value + state.velocity[axis] * dt);
+    const energy = (0.15 + 0.85 * Math.hypot(...state.velocity) / state.config.max_speed) * dt;
+    state.energy += energy;
+    result.total_energy_spent_j += energy;
+    state.path.push([...state.position]);
+  }
+  result.time_s += dt;
+}
+
+export function simulateSwarm(configs, profileName, { faultSteps = [], maxSteps = 2400, dt = 0.05, reacquire = false, reacquireTimeoutSteps = 200 } = {}) {
   const threatProfile = SWARM_PROFILES[profileName];
   if (!threatProfile) throw new Error("Unknown threat profile");
   for (const config of configs) {
@@ -110,6 +145,11 @@ export function simulateSwarm(configs, profileName, { faultSteps = [], maxSteps 
     aborted_drones: 0,
     closest_pair_distance_m: Infinity,
     collision_events: 0,
+    reacquireActive: false,
+    reacquire_events: 0,
+    reacquired: 0,
+    reacquire_steps: 0,
+    reacquire_timeout_steps: reacquireTimeoutSteps,
     frames: [],
   };
   const recordFrame = () => {
@@ -123,14 +163,23 @@ export function simulateSwarm(configs, profileName, { faultSteps = [], maxSteps 
   recordFrame();
   for (let step = 0; step < maxSteps && result.status === "RUNNING"; step += 1) {
     if (faultSteps.includes(step)) {
-      result.comm_fault_holds += 1;
-      for (const state of states) {
-        state.mode = "PD_FALLBACK";
-        state.status = "COMM_HOLD";
+      if (reacquire) {
+        reacquireSearch(states, target, result, dt);
+      } else {
+        result.comm_fault_holds += 1;
+        for (const state of states) {
+          state.mode = "PD_FALLBACK";
+          state.status = "COMM_HOLD";
+        }
+        result.time_s += dt;
       }
-      result.time_s += dt;
       if (step % 20 === 0) recordFrame();
       continue;
+    }
+    if (result.reacquireActive) {
+      result.reacquired += 1;
+      result.reacquireActive = false;
+      result.reacquire_steps = 0;
     }
     target.position = target.position.map((value, index) => value + target.velocity[index] * dt);
     target.velocity = target.velocity.map((value, index) => value + target.acceleration[index] * dt);

@@ -33,10 +33,10 @@ test("all interactive map geometry and controls exist", () => {
 test("swarm configuration and simulation controls exist", () => {
   for (const id of [
     "threat-profile", "apply-profile", "add-drone", "drone-configs",
-    "comm-fault-toggle", "run-swarm", "reset-swarm", "swarm-map",
+    "comm-fault-toggle", "reacquire-toggle", "run-swarm", "reset-swarm", "swarm-map",
     "swarm-paths", "swarm-target", "swarm-drones", "swarm-message",
     "swarm-status", "swarm-time", "swarm-energy", "swarm-handoffs",
-    "swarm-clamps", "swarm-comm-holds", "swarm-closest", "swarm-collisions", "swarm-aborted",
+    "swarm-clamps", "swarm-comm-holds", "swarm-reacquire-events", "swarm-reacquired", "swarm-closest", "swarm-collisions", "swarm-aborted",
   ]) {
     assert.match(html, new RegExp(`id="${id}"`), `#${id} is missing`);
   }

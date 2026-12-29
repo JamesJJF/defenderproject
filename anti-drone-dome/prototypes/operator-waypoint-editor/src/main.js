@@ -225,6 +225,8 @@ function updateSwarmStats(result) {
   document.querySelector("#swarm-handoffs").textContent = result.handoff_events;
   document.querySelector("#swarm-clamps").textContent = result.deconfliction_clamps;
   document.querySelector("#swarm-comm-holds").textContent = result.comm_fault_holds;
+  document.querySelector("#swarm-reacquire-events").textContent = result.reacquire_events;
+  document.querySelector("#swarm-reacquired").textContent = result.reacquired;
   document.querySelector("#swarm-closest").textContent = Number.isFinite(result.closest_pair_distance_m) ? `${result.closest_pair_distance_m.toFixed(2)} m` : "—";
   document.querySelector("#swarm-collisions").textContent = result.collision_events;
   document.querySelector("#swarm-aborted").textContent = result.aborted_drones;
@@ -290,7 +292,10 @@ runSwarmButton.addEventListener("click", () => {
   runSwarmButton.disabled = true;
   swarmMessageSet("", "Running deterministic swarm simulation locally…");
   const faultSteps = document.querySelector("#comm-fault-toggle").checked ? [0, 1, 2] : [];
-  swarmResult = simulateSwarm(swarmDrones, swarmProfile.value, { faultSteps });
+  swarmResult = simulateSwarm(swarmDrones, swarmProfile.value, {
+    faultSteps,
+    reacquire: document.querySelector("#reacquire-toggle").checked,
+  });
   if (swarmResult.status === "INVALID") {
     runSwarmButton.disabled = false;
     swarmMessageSet("error", swarmResult.error);
@@ -342,6 +347,7 @@ document.querySelector("#reset-swarm").addEventListener("click", () => {
     "#swarm-status": "READY", "#swarm-time": "0.0 s", "#swarm-energy": "0.0 J",
     "#swarm-handoffs": "0", "#swarm-clamps": "0", "#swarm-comm-holds": "0",
     "#swarm-closest": "—", "#swarm-collisions": "0", "#swarm-aborted": "0",
+    "#swarm-reacquire-events": "0", "#swarm-reacquired": "0",
   })) document.querySelector(id).textContent = value;
   swarmMessageSet("", "Configure roles, laws, and starting positions, then run locally. No command is sent.");
 });
