@@ -149,6 +149,24 @@ def test_offline_adapter_selects_zem_without_production_selector_coupling():
     assert np.all(np.isfinite(action))
 
 
+def test_adapter_uses_measured_confidence_and_battery_not_optimistic_defaults():
+    interceptor, track = _state()
+    env = SimpleNamespace(
+        controller_state=lambda: {"interceptor": interceptor, "track": track},
+        track_confidence=0.1,
+        battery_fraction=0.5,
+    )
+    controller = EarlySelectorController()
+    controller.predict(None, env)
+    assert controller.last_selection.law == "pd"
+    assert controller.last_selection.confidence == 0.1
+
+    env.track_confidence = float("nan")
+    controller.predict(None, env)
+    assert controller.last_selection.law == "pd"
+    assert controller.last_selection.confidence == 0.0
+
+
 def test_prototype_selector_has_no_production_imports():
     source = (
         Path(__file__).parents[1] / "prototypes" / "crosswind_selector" / "selector.py"

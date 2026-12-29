@@ -324,7 +324,9 @@ class PurePursuitGuidance:
             )
         intercept_time = float(clamp(intercept_time, 0.0, 20.0))
 
-        acceleration = np.asarray(target_acceleration, dtype=float)
+        # Copy before confidence scaling: np.asarray can alias a_est, and an
+        # in-place multiply would otherwise mutate the terminal-law input.
+        acceleration = np.array(target_acceleration, dtype=float, copy=True)
         acceleration_magnitude = float(norm3(acceleration))
         if acceleration_magnitude > 20.0:
             acceleration *= 20.0 / acceleration_magnitude
@@ -494,6 +496,9 @@ class PurePursuitGuidance:
         a_t_perp = a_est - float(dot3(a_est, r_hat)) * r_hat
         target_maneuver = float(norm3(a_t_perp))
         track_confidence = self._confidence(target_track)
+        # Preserve the previous effective behavior without relying on
+        # _lead_solution mutating a_est in place.
+        terminal_a_est = a_est * track_confidence
         energy_fraction = float(clamp(
             interceptor_state.get("energy_remaining_fraction", 1.0),
             0.0,
@@ -575,12 +580,12 @@ class PurePursuitGuidance:
         desired_closing = 0.0
         if active_law == "zem":
             t_go = time_to_go(contact_error, signed_closing, command_speed)
-            zem_vec = zero_effort_miss(r_vec, v_rel, a_est, t_go)
+            zem_vec = zero_effort_miss(r_vec, v_rel, terminal_a_est, t_go)
             zem_magnitude = float(norm3(zem_vec))
             # The predicted miss is also the closing rate the law implies.
             desired_closing = contact_error / t_go
             a_terminal = _cap_accel(
-                a_est + _ZEM_GAIN * zem_vec / (t_go * t_go)
+                terminal_a_est + _ZEM_GAIN * zem_vec / (t_go * t_go)
             )
         else:
             desired_closing = float(clamp(
@@ -592,7 +597,7 @@ class PurePursuitGuidance:
             terminal_kp = 1.35 + 2.65 * terminal_progress
             terminal_kd = 2.0 * math.sqrt(terminal_kp)
             a_terminal = _cap_accel(
-                a_est
+                terminal_a_est
                 + terminal_kp * r_vec
                 + terminal_kd * (v_rel - desired_relative_velocity)
             )
