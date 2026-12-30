@@ -8,6 +8,7 @@ State: x, y, z, vx, vy, vz, ax, ay, az, turn_rate. CT turns in x/y.
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -29,6 +30,12 @@ class FullIMMConfig:
     cv_process_noise_scale: float = 0.1
     nis_recovery_rejections: int = 3
     recovery_variance: float = 100.0
+    recovery_mode: str = "reset"
+    recovery_covariance_scale: float = 10.0
+    recovery_covariance_cap: float = 1e12
+    innovation_variance_floor: bool = False
+    innovation_window: int = 20
+    innovation_scale: float = 1.0
     nis_limit: float = 11.344866730144373
     nees_limit: float = 23.20925015837736
     max_acceleration_mps2: float = 20.0
@@ -40,12 +47,17 @@ class FullIMMConfig:
             "process_variance_velocity_m2ps2", "process_variance_acceleration_m2ps4",
             "process_variance_turn_rate_rad2ps2", "nis_limit", "nees_limit",
             "max_acceleration_mps2", "stale_timeout_s", "cv_process_noise_scale", "recovery_variance",
+            "recovery_covariance_scale", "recovery_covariance_cap", "innovation_scale",
         ):
             value = getattr(self, name)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive")
+        if self.recovery_mode not in {"covariance_inflation", "reset"}:
+            raise ValueError("recovery_mode must be covariance_inflation or reset")
         if isinstance(self.nis_recovery_rejections, bool) or not isinstance(self.nis_recovery_rejections, int) or self.nis_recovery_rejections <= 0:
             raise ValueError("nis_recovery_rejections must be a positive integer")
+        if isinstance(self.innovation_window, bool) or not isinstance(self.innovation_window, int) or self.innovation_window <= 0:
+            raise ValueError("innovation_window must be a positive integer")
         for name in ("process_noise_jerk", "turn_rate_spectral_noise"):
             value = getattr(self, name)
             if value is not None and (not math.isfinite(value) or value <= 0.0):
@@ -86,10 +98,18 @@ class Full3DIMMEstimator:
         self.model_transitions = 0
         self.recovery_reinitializations = 0
         self._nis_rejection_streak = 0
+        self._innovation_history = deque(maxlen=self.config.innovation_window)
 
     @staticmethod
     def _symmetrize(covariance):
         return (covariance + covariance.T) / 2.0
+
+    def _cap_covariance(self, covariance):
+        covariance = self._symmetrize(covariance)
+        maximum = float(np.max(np.abs(covariance)))
+        if maximum > self.config.recovery_covariance_cap:
+            covariance = covariance * (self.config.recovery_covariance_cap / maximum)
+        return covariance
 
     @staticmethod
     def _model_acceleration(model, mean):
@@ -211,23 +231,44 @@ class Full3DIMMEstimator:
         return self._mixed_predictions_for(self._probabilities, self._means, self._covariances, dt)
 
     def _reinitialize_after_persistent_nis(self, measurement, timestamp_s, fused_nis):
-        self._means = np.zeros((3, _STATE_SIZE), dtype=float)
-        self._means[:, :3] = measurement
-        self._covariances = np.repeat(
-            np.eye(_STATE_SIZE)[None, :, :] * self.config.recovery_variance, 3, axis=0
-        )
-        self._covariances[:, 9, 9] = 0.1
-        self._probabilities = np.array([0.7, 0.2, 0.1], dtype=float)
+        if self.config.recovery_mode == "covariance_inflation":
+            self._covariances *= self.config.recovery_covariance_scale
+            self._covariances = np.stack([
+                self._cap_covariance(covariance) for covariance in self._covariances
+            ])
+            self._last_error = "persistent NIS inconsistency; bounded covariance inflation"
+        else:
+            self._means = np.zeros((3, _STATE_SIZE), dtype=float)
+            self._means[:, :3] = measurement
+            self._covariances = np.repeat(
+                np.eye(_STATE_SIZE)[None, :, :] * self.config.recovery_variance, 3, axis=0
+            )
+            self._covariances[:, 9, 9] = 0.1
+            self._probabilities = np.array([0.7, 0.2, 0.1], dtype=float)
+            self._last_error = "persistent NIS inconsistency; bounded recovery reinitialization"
         self._last_timestamp_s = float(timestamp_s)
         self._last_nis = float(fused_nis)
-        self._last_error = "persistent NIS inconsistency; bounded recovery reinitialization"
         self.recovery_reinitializations += 1
         self._nis_rejection_streak = 0
+
+    def _apply_innovation_floor(self, measurement, predicted_positions, covariances, nis_values):
+        if not self.config.innovation_variance_floor:
+            return covariances
+        best_model = int(np.argmin(nis_values))
+        self._innovation_history.append(measurement - predicted_positions[best_model])
+        history = np.asarray(self._innovation_history)
+        floor = np.mean(history * history, axis=0)
+        for model in range(3):
+            covariance = covariances[model].copy()
+            covariance[:3, :3] = np.maximum(covariance[:3, :3], floor * self.config.innovation_scale)
+            covariances[model] = self._cap_covariance(covariance)
+        return covariances
 
     def update(self, measurement, dt, timestamp_s):
         snapshot = (
             self._means.copy(), self._covariances.copy(), self._probabilities.copy(),
             self._last_timestamp_s, self._last_nis, self._last_model_nis, self._last_error, self._nis_rejection_streak,
+            self._innovation_history.copy(),
         )
         try:
             measurement = np.asarray(measurement, dtype=float)
@@ -243,6 +284,7 @@ class Full3DIMMEstimator:
             prior, means, covariances = self._mixed_predictions(dt)
             nis_values = np.empty(3)
             likelihoods = np.empty(3)
+            predicted_positions = [self._measurement @ means[model] for model in range(3)]
             measurement_covariance = np.eye(3) * self.config.measurement_variance_m2
             for model in range(3):
                 innovation = measurement - self._measurement @ means[model]
@@ -268,7 +310,7 @@ class Full3DIMMEstimator:
             self._last_model_nis = nis_values.copy()
             self._last_nis = fused_nis
             if fused_nis > self.config.nis_limit:
-                self._means, self._covariances, self._probabilities, self._last_timestamp_s, _, _, self._last_error, streak = snapshot
+                self._means, self._covariances, self._probabilities, self._last_timestamp_s, _, _, self._last_error, streak, _ = snapshot
                 self._last_nis = fused_nis
                 self.rejected_samples += 1
                 self._nis_rejection_streak = streak + 1
@@ -280,6 +322,7 @@ class Full3DIMMEstimator:
             weights = prior * np.maximum(likelihoods, 1e-300)
             if not np.all(np.isfinite(weights)) or weights.sum() <= 0.0:
                 raise ValueError("model likelihood normalization failed")
+            covariances = self._apply_innovation_floor(measurement, predicted_positions, covariances, nis_values)
             self._means = means
             self._covariances = covariances
             self._probabilities = weights / weights.sum()
@@ -289,7 +332,7 @@ class Full3DIMMEstimator:
             self.model_transitions += int(np.argmax(self._probabilities) != previous_model)
             self._last_error = None
         except (TypeError, ValueError, np.linalg.LinAlgError) as exc:
-            self._means, self._covariances, self._probabilities, self._last_timestamp_s, self._last_nis, self._last_model_nis, self._last_error, self._nis_rejection_streak = snapshot
+            self._means, self._covariances, self._probabilities, self._last_timestamp_s, self._last_nis, self._last_model_nis, self._last_error, self._nis_rejection_streak, self._innovation_history = snapshot
             self.invalid_samples += 1
             self._last_error = str(exc)
         return self.health(timestamp_s)
@@ -305,7 +348,7 @@ class Full3DIMMEstimator:
             )
             for index in range(3)
         )
-        return mean, self._symmetrize(covariance)
+        return mean, self._cap_covariance(covariance)
 
     def estimate(self):
         probabilities = self._probabilities / self._probabilities.sum()
@@ -377,6 +420,18 @@ class Full3DIMMEstimator:
         value = float(np.sum(projected * projected / eigenvalues[positive]))
         return value if math.isfinite(value) else None
 
+    def _covariance_diagnostics(self, covariance):
+        eigenvalues = np.linalg.eigvalsh(self._symmetrize(covariance))
+        positive = eigenvalues[eigenvalues > 0.0]
+        minimum = float(np.min(positive)) if positive.size else 0.0
+        maximum = float(np.max(eigenvalues)) if eigenvalues.size else 0.0
+        return {
+            "trace": float(np.trace(covariance)),
+            "eigenvalue_min": minimum,
+            "eigenvalue_max": maximum,
+            "condition_number": maximum / minimum if minimum > 0.0 else None,
+        }
+
     def consistency(self, ground_truth):
         truth = np.asarray(ground_truth, dtype=float)
         if truth.shape != (_STATE_SIZE,) or not np.all(np.isfinite(truth)):
@@ -387,10 +442,28 @@ class Full3DIMMEstimator:
             values[name] = self._nees(mean, covariance, truth)
         mean, covariance = self._fuse(self._probabilities, self._means, self._covariances)
         fused = self._nees(mean, covariance, truth)
+        residual = truth - mean
+        blocks = {}
+        for name, indices in {
+            "position": slice(0, 3),
+            "velocity": slice(3, 6),
+            "acceleration": slice(6, 9),
+            "turn_rate": slice(9, 10),
+        }.items():
+            block_covariance = covariance[indices, indices]
+            blocks[name] = self._nees(residual[indices], block_covariance, np.zeros_like(residual[indices]))
         return {
             "schema": "aegis.full-3d-imm-consistency.v1",
             "model_nees": values,
             "fused_nees": fused,
+            "fused_block_nees": blocks,
+            "residual_norms": {
+                "position": float(np.linalg.norm(residual[:3])),
+                "velocity": float(np.linalg.norm(residual[3:6])),
+                "acceleration": float(np.linalg.norm(residual[6:9])),
+                "turn_rate": float(abs(residual[9])),
+            },
+            "covariance_diagnostics": self._covariance_diagnostics(covariance),
             "nees_limit": self.config.nees_limit,
             "consistent": fused is not None and fused <= self.config.nees_limit,
         }
@@ -419,6 +492,11 @@ class Full3DIMMEstimator:
             "rejected_samples": self.rejected_samples,
             "invalid_samples": self.invalid_samples,
             "recovery_reinitializations": self.recovery_reinitializations,
+            "recovery_mode": self.config.recovery_mode,
+            "innovation_variance_floor_enabled": self.config.innovation_variance_floor,
+            "innovation_variance_floor_m2": (
+                None if not self._innovation_history else np.mean(np.asarray(self._innovation_history) ** 2, axis=0).tolist()
+            ),
             "last_error": self._last_error,
             "hardware_actuation_authorized": False,
         }

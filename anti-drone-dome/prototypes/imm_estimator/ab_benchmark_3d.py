@@ -175,6 +175,15 @@ def aggregate_runs(runs):
         }
         if name == "full_3d_imm":
             aggregated["nees_consistency_fraction"] = statistics.fmean(item["nees_consistency_fraction"] for item in selected)
+            for block in ("position", "velocity", "acceleration", "turn_rate"):
+                fraction_key = f"{block}_nees_consistency_fraction"
+                p95_key = f"{block}_nees_p95"
+                if all(fraction_key in item for item in selected):
+                    aggregated[fraction_key] = statistics.fmean(item[fraction_key] for item in selected)
+                if all(p95_key in item and item[p95_key] is not None for item in selected):
+                    aggregated[p95_key] = statistics.fmean(item[p95_key] for item in selected)
+            if all("covariance_condition_p95" in item and item["covariance_condition_p95"] is not None for item in selected):
+                aggregated["covariance_condition_p95"] = statistics.fmean(item["covariance_condition_p95"] for item in selected)
         result[name] = aggregated
     return result
 

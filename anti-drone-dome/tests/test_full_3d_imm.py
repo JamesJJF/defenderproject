@@ -158,7 +158,7 @@ def test_model_transitions_and_health_schema():
 
 
 def test_persistent_nis_inconsistency_reinitializes_bounded_and_recovers():
-    estimator = Full3DIMMEstimator()
+    estimator = Full3DIMMEstimator(FullIMMConfig(recovery_mode="reset"))
     estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
     for index in range(3):
         health = estimator.update([1e6, 0.0, 0.0], 0.05, 0.10 + index * 0.05)
@@ -170,9 +170,61 @@ def test_persistent_nis_inconsistency_reinitializes_bounded_and_recovers():
     assert estimator.estimate()["position_m"][0] > 1e5
 
 
+def test_covariance_inflation_preserves_mean_and_is_bounded():
+    estimator = Full3DIMMEstimator(FullIMMConfig(recovery_mode="covariance_inflation", recovery_covariance_cap=1000.0))
+    estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
+    before = estimator.estimate()
+    for index in range(12):
+        estimator.update([1e6, 0.0, 0.0], 0.05, 0.10 + index * 0.05)
+    after = estimator.estimate()
+    assert after["position_m"] == before["position_m"]
+    covariance = np.asarray(after["covariance"])
+    assert np.max(np.abs(covariance)) <= 1000.0
+    assert np.allclose(covariance, covariance.T)
+    np.linalg.cholesky(covariance)
+    assert estimator.recovery_reinitializations > 0
+    assert estimator.health(1.0)["recovery_mode"] == "covariance_inflation"
+
+
+def test_consistency_reports_block_nees_and_covariance_condition():
+    estimator = Full3DIMMEstimator()
+    estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
+    report = estimator.consistency(np.zeros(10))
+    assert set(report["fused_block_nees"]) == {"position", "velocity", "acceleration", "turn_rate"}
+    assert report["covariance_diagnostics"]["condition_number"] > 0.0
+    assert report["residual_norms"]["position"] >= 0.0
+
+
+def test_innovation_floor_preserves_point_estimates_and_excludes_outliers():
+    estimator = Full3DIMMEstimator(FullIMMConfig(innovation_variance_floor=True))
+    estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
+    before = estimator.estimate()
+    covariances = estimator._covariances.copy()
+    updated = estimator._apply_innovation_floor(
+        np.array([5.0, 0.0, 0.0]),
+        [np.zeros(3), np.zeros(3), np.zeros(3)],
+        covariances,
+        np.ones(3),
+    )
+    assert estimator.estimate() == before
+    assert np.all(np.diag(updated[0]) >= np.diag(covariances[0]) - 1e-9)
+    history_count = len(estimator._innovation_history)
+    estimator.update([1e9, 0.0, 0.0], 0.05, 0.10)
+    assert len(estimator._innovation_history) == history_count
+    assert estimator.health(0.1)["innovation_variance_floor_enabled"] is True
+
+
 def test_invalid_configuration_and_prediction_inputs():
     with pytest.raises(ValueError):
         FullIMMConfig(measurement_variance_m2=0.0)
+    with pytest.raises(ValueError):
+        FullIMMConfig(recovery_mode="invalid")
+    with pytest.raises(ValueError):
+        FullIMMConfig(recovery_covariance_scale=0.0)
+    with pytest.raises(ValueError):
+        FullIMMConfig(innovation_scale=0.0)
+    with pytest.raises(ValueError):
+        FullIMMConfig(innovation_window=0)
     estimator = Full3DIMMEstimator()
     with pytest.raises(ValueError):
         estimator.predict(-1.0)
