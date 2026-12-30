@@ -105,6 +105,9 @@ nav:
       - Orin queue and timing: validation/orin-queue-timing-acceptance.md
       - Orin SM87 HITL runbook: validation/orin-sm87-hitl-acceptance.md
       - Orin read-only preflight and estimator A/B: validation/orin-readonly-preflight.md
+      - Orin full-3D evidence track: validation/orin-full3d-evidence-track.md
+      - Camera replay acceptance matrix: validation/camera-replay-acceptance-matrix.md
+      - Production and flight qualification matrix: validation/production-flight-qualification-matrix.md
       - Pi 5 versus Orin CPU-LIO replay: validation/pi-orin-lio-replay.md
       - Orin vision-inference A/B: validation/orin-vision-inference-ab.md
       - Burst denoising prototype: validation/burst-denoising.md

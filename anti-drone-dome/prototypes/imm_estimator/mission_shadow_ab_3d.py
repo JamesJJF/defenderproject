@@ -1,0 +1,156 @@
+"""Full 3D IMM shadow A/B on BLUE measured-sensor replays.
+
+Ground truth is used only for scoring and never supplied to the estimator.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from ml.environment import InterceptionEnv
+from ml.stress_scenarios import load_campaign
+from prototypes.imm_estimator.ab_benchmark_3d import aggregate_runs, build_report, metrics
+from prototypes.imm_estimator.estimator_3d import Full3DIMMEstimator, FullIMMConfig
+from scripts.early_selector_controller import EarlySelectorController
+
+
+def recent_acceleration(velocities, dt, limit=20):
+    if len(velocities) < 3:
+        return np.zeros(3)
+    recent = np.asarray(velocities[-20:])
+    times = np.arange(len(recent), dtype=float) * dt
+    centered = times - times.mean()
+    denominator = float(np.sum(centered * centered))
+    if denominator <= 1e-9:
+        return np.zeros(3)
+    acceleration = np.sum(centered[:, None] * (recent - recent.mean(axis=0)), axis=0) / denominator
+    norm = float(np.linalg.norm(acceleration))
+    if norm > limit:
+        acceleration *= limit / norm
+    return acceleration
+
+
+def run_mission_episode(case, seed):
+    env = InterceptionEnv(
+        pattern=case.scenario.profile,
+        intruder_type=case.scenario.intruder_type,
+        domain_randomization=True,
+        residual_apn=False,
+        observation_version="v2",
+        procedural_scenarios=False,
+        curriculum_level=1.0,
+        fixed_scenario=case.scenario,
+    )
+    controller = EarlySelectorController()
+    observation, _ = env.reset(seed=seed)
+    estimator_config = FullIMMConfig(
+        measurement_variance_m2=float(env.environment["radar_noise_std_m"]) ** 2
+    )
+    estimator = None
+    last_timestamp = None
+    if env._track_estimator._measurements:
+        timestamp, position = env._track_estimator._measurements[-1]
+        estimator = Full3DIMMEstimator(estimator_config, initial_position=position)
+        estimator.update(position, env.dt, timestamp)
+        last_timestamp = timestamp
+    errors = {"full_3d_imm": [], "kalman_ca": []}
+    timings = {"full_3d_imm": [], "kalman_ca": []}
+    nees = []
+    velocity_history = [env.intruder_velocity.copy()]
+    terminated = truncated = False
+    while not (terminated or truncated):
+        action = controller.predict(observation, env)
+        observation, _reward, terminated, truncated, _info = env.step(action)
+        velocity_history.append(env.intruder_velocity.copy())
+        if not env._track_estimator._measurements:
+            continue
+        timestamp, position = env._track_estimator._measurements[-1]
+        if estimator is None:
+            estimator = Full3DIMMEstimator(estimator_config, initial_position=position)
+            estimator.update(position, env.dt, timestamp)
+            last_timestamp = timestamp
+        elif timestamp > last_timestamp:
+            started = time.perf_counter_ns()
+            estimator.update(position, timestamp - last_timestamp, timestamp)
+            timings["full_3d_imm"].append((time.perf_counter_ns() - started) / 1000.0)
+            last_timestamp = timestamp
+        current_time = env.steps * env.dt
+        age = current_time - last_timestamp
+        full_state = estimator.predict(age) if age > 1e-9 else estimator.estimate()
+        started = time.perf_counter_ns()
+        baseline_state = env._track_estimator.state(current_time)
+        timings["kalman_ca"].append((time.perf_counter_ns() - started) / 1000.0)
+        if env.steps % 5:
+            continue
+        truth_position = env.intruder_position.copy()
+        truth_velocity = env.intruder_velocity.copy()
+        truth_acceleration = recent_acceleration(velocity_history, env.dt)
+        errors["full_3d_imm"].append([
+            float(np.linalg.norm(np.asarray(full_state["position_m"]) - truth_position)),
+            float(np.linalg.norm(np.asarray(full_state["velocity_mps"]) - truth_velocity)),
+            float(np.linalg.norm(np.asarray(full_state["acceleration_mps2"]) - truth_acceleration)),
+        ])
+        errors["kalman_ca"].append([
+            float(np.linalg.norm(np.asarray(baseline_state["position_estimate"]) - truth_position)),
+            float(np.linalg.norm(np.asarray(baseline_state["velocity"]) - truth_velocity)),
+            float(np.linalg.norm(np.asarray(baseline_state["acceleration"]) - truth_acceleration)),
+        ])
+        if env.steps % 20 == 0:
+            truth_state = np.concatenate((truth_position, truth_velocity, truth_acceleration, [0.0]))
+            nees.append(estimator.consistency(truth_state)["fused_nees"])
+    if estimator is None:
+        raise RuntimeError(f"No valid measurements for {case.case_id} seed {seed}")
+    result = {}
+    for name in errors:
+        extra = {
+            "rejected_or_invalid": estimator.rejected_samples + estimator.invalid_samples,
+            "recovery_reinitializations": estimator.recovery_reinitializations if name == "full_3d_imm" else 0,
+            "psd_failures": 0,
+        }
+        if name == "full_3d_imm":
+            finite_nees = [value for value in nees if value is not None and np.isfinite(value)]
+            extra["nees_consistency_fraction"] = sum(value <= estimator.config.nees_limit for value in finite_nees) / max(len(finite_nees), 1)
+            covariance = np.asarray(estimator.estimate()["covariance"])
+            extra["psd_failures"] = int(not np.allclose(covariance, covariance.T) or not np.all(np.linalg.eigvalsh(covariance) > 0.0))
+        result[name] = metrics(errors[name], timings[name], extra)
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--seed-start", type=int, default=1000)
+    parser.add_argument("--repeats", type=int, default=4)
+    parser.add_argument("--scenarios", default="baseline-direct,degraded-track,agile-pop-up,spiral-noisy,crosswind-crossing")
+    args = parser.parse_args()
+    repo = Path(__file__).resolve().parents[2]
+    campaign = load_campaign(str(repo / "scenario_data" / "regression_campaign_v1.json"))
+    selected = {item.strip() for item in args.scenarios.split(",") if item.strip()}
+    episodes = {}
+    for case_index, case in enumerate(campaign["cases"]):
+        if case.case_id not in selected:
+            continue
+        runs = [run_mission_episode(case, args.seed_start + case_index * 10000 + repeat) for repeat in range(args.repeats)]
+        episodes[case.case_id] = aggregate_runs(runs)
+        print(f"Completed {case.case_id}: {args.repeats}", flush=True)
+    revision = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+    report = build_report(episodes, revision)
+    report["episodes_per_scenario"] = args.repeats
+    report["seed_start"] = args.seed_start
+    report["aggregation"] = "RMSE pooled from per-episode MSE; p95 and timing percentiles are means of episode summaries; maxima are global."
+    report["interpretation"] = "BLUE delayed/noisy measured-sensor replays; truth is scoring-only. Polynomial is not evaluated. This is shadow estimation evidence, not mission or real-time acceptance."
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    print(json.dumps(report["accuracy_first_summary"], indent=2))
+
+
+if __name__ == "__main__":
+    main()
