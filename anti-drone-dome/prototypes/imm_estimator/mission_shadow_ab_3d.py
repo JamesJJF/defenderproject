@@ -52,6 +52,7 @@ def run_mission_episode(
     seed,
     *,
     recovery_mode="reset",
+    recovery_kinematics="zero",
     innovation_floor=False,
     wind_mode="none",
     turn_noise=None,
@@ -75,6 +76,7 @@ def run_mission_episode(
     estimator_config = FullIMMConfig(
         measurement_variance_m2=float(env.environment["radar_noise_std_m"]) ** 2,
         recovery_mode=recovery_mode,
+        recovery_kinematics_mode=recovery_kinematics,
         innovation_variance_floor=innovation_floor,
         residual_wind_estimation=wind_mode == "residual",
         wind_mps=tuple(float(value) for value in env.wind) if wind_mode == "measured" else (0.0, 0.0, 0.0),
@@ -199,6 +201,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--scenarios", default="baseline-direct,degraded-track,agile-pop-up,spiral-noisy,crosswind-crossing")
     parser.add_argument("--recovery-mode", choices=("covariance_inflation", "reset"), default="reset")
+    parser.add_argument("--recovery-kinematics", choices=("zero", "preserve_velocity", "preserve_all"), default="zero")
     parser.add_argument("--innovation-floor", action="store_true")
     parser.add_argument("--wind-mode", choices=("none", "measured", "residual"), default="none")
     parser.add_argument("--turn-noise", type=float, default=None)
@@ -217,6 +220,7 @@ def main():
                 case,
                 args.seed_start + case_index * 10000 + repeat,
                 recovery_mode=args.recovery_mode,
+                recovery_kinematics=args.recovery_kinematics,
                 innovation_floor=args.innovation_floor,
                 wind_mode=args.wind_mode,
                 turn_noise=args.turn_noise,
@@ -232,6 +236,7 @@ def main():
     report["episodes_per_scenario"] = args.repeats
     report["seed_start"] = args.seed_start
     report["recovery_mode"] = args.recovery_mode
+    report["recovery_kinematics_mode"] = args.recovery_kinematics
     report["innovation_variance_floor"] = args.innovation_floor
     report["wind_mode"] = args.wind_mode
     report["turn_rate_spectral_noise"] = args.turn_noise

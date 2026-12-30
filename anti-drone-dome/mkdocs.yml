@@ -111,6 +111,7 @@ nav:
       - Recovery and residual-wind validation: validation/recovery-wind-validation-review.md
       - Recovery trace and hybrid quality update: validation/recovery-trace-review.md
       - Recovery hotspot and HITL readiness: validation/recovery-hotspot-hitl-review.md
+      - Prediction-bias recovery experiment: validation/prediction-bias-recovery-experiment.md
       - Camera replay acceptance matrix: validation/camera-replay-acceptance-matrix.md
       - Production and flight qualification matrix: validation/production-flight-qualification-matrix.md
       - Pi 5 versus Orin CPU-LIO replay: validation/pi-orin-lio-replay.md

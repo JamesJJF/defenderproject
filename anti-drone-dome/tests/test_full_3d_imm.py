@@ -373,11 +373,51 @@ def test_identical_wind_update_avoids_config_replacement():
     assert estimator.config is before
 
 
+def estimator_with_kinematics(mode):
+    estimator = Full3DIMMEstimator(FullIMMConfig(recovery_kinematics_mode=mode))
+    estimator._means[:, 3:6] = [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]
+    estimator._means[:, 6:9] = [[0.1, 0.2, 0.3], [0.4, 0.5, 0.6], [0.7, 0.8, 0.9]]
+    estimator._means[:, 9] = [0.01, 0.02, 0.03]
+    estimator._probabilities = np.array([0.2, 0.3, 0.5])
+    return estimator
+
+
+def test_preserve_velocity_reset_retains_only_velocity_and_probabilities():
+    estimator = estimator_with_kinematics("preserve_velocity")
+    velocities = estimator._means[:, 3:6].copy()
+    probabilities = estimator._probabilities.copy()
+    estimator._reinitialize_after_persistent_nis(np.array([10.0, 20.0, 30.0]), 1.0, 99.0)
+    means = estimator._means
+    assert means[:, :3] == pytest.approx(np.tile([10.0, 20.0, 30.0], (3, 1)))
+    assert means[:, 3:6] == pytest.approx(velocities)
+    assert means[:, 6:10] == pytest.approx(np.zeros((3, 4)))
+    assert estimator._probabilities == pytest.approx(probabilities)
+    covariance = np.asarray(estimator.estimate()["covariance"])
+    np.linalg.cholesky(covariance)
+    assert estimator.health(1.0)["recovery_kinematics_mode"] == "preserve_velocity"
+
+
+def test_preserve_all_reset_retains_kinematics_and_default_zero_is_unchanged():
+    estimator = estimator_with_kinematics("preserve_all")
+    kinematics = estimator._means[:, 3:10].copy()
+    probabilities = estimator._probabilities.copy()
+    estimator._reinitialize_after_persistent_nis(np.array([10.0, 20.0, 30.0]), 1.0, 99.0)
+    assert estimator._means[:, 3:10] == pytest.approx(kinematics)
+    assert estimator._probabilities == pytest.approx(probabilities)
+
+    default = estimator_with_kinematics("zero")
+    default._reinitialize_after_persistent_nis(np.array([10.0, 20.0, 30.0]), 1.0, 99.0)
+    assert default._means[:, 3:10] == pytest.approx(np.zeros((3, 7)))
+    assert default._probabilities == pytest.approx([0.7, 0.2, 0.1])
+
+
 def test_invalid_configuration_and_prediction_inputs():
     with pytest.raises(ValueError):
         FullIMMConfig(measurement_variance_m2=0.0)
     with pytest.raises(ValueError):
         FullIMMConfig(recovery_mode="invalid")
+    with pytest.raises(ValueError):
+        FullIMMConfig(recovery_kinematics_mode="invalid")
     with pytest.raises(ValueError):
         FullIMMConfig(recovery_covariance_scale=0.0)
     with pytest.raises(ValueError):

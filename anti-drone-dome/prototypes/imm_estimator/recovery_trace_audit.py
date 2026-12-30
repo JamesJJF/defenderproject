@@ -229,7 +229,7 @@ def post_update_record(estimator, health, measurement, before, outcome=None):
     return record
 
 
-def run_trace_episode(case, seed, *, trace_config=RecoveryTraceConfig(), ct_turn_noise=0.1):
+def run_trace_episode(case, seed, *, trace_config=RecoveryTraceConfig(), ct_turn_noise=0.1, recovery_kinematics="zero"):
     from ml.environment import InterceptionEnv
     from scripts.early_selector_controller import EarlySelectorController
 
@@ -248,6 +248,7 @@ def run_trace_episode(case, seed, *, trace_config=RecoveryTraceConfig(), ct_turn
     estimator_config = FullIMMConfig(
         measurement_variance_m2=float(env.environment["radar_noise_std_m"]) ** 2,
         recovery_mode="reset",
+        recovery_kinematics_mode=recovery_kinematics,
         residual_wind_estimation=False,
         wind_mps=(0.0, 0.0, 0.0),
         ct_turn_rate_spectral_noise=ct_turn_noise,
@@ -387,6 +388,7 @@ def main():
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--scenarios", default="baseline-direct")
     parser.add_argument("--ct-turn-noise", type=float, default=0.1)
+    parser.add_argument("--recovery-kinematics", choices=("zero", "preserve_velocity", "preserve_all"), default="zero")
     parser.add_argument("--max-events", type=int, default=64)
     parser.add_argument("--post-reset-measurements", type=int, default=5)
     args = parser.parse_args()
@@ -403,7 +405,8 @@ def main():
         for repeat in range(args.repeats):
             seed = args.seed_start + case_index * 10000 + repeat
             episodes.append(run_trace_episode(
-                case, seed, trace_config=trace_config, ct_turn_noise=args.ct_turn_noise
+                case, seed, trace_config=trace_config, ct_turn_noise=args.ct_turn_noise,
+                recovery_kinematics=args.recovery_kinematics
             ))
             print(f"Traced {case.case_id} seed {seed}", flush=True)
     revision = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
@@ -413,6 +416,7 @@ def main():
         "seed_start": args.seed_start,
         "episodes_per_scenario": args.repeats,
         "ct_turn_rate_spectral_noise": args.ct_turn_noise,
+        "recovery_kinematics_mode": args.recovery_kinematics,
         "trace_config": {
             "max_events": trace_config.max_events,
             "post_reset_measurements": trace_config.post_reset_measurements,
