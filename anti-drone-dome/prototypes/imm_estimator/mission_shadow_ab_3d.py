@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 import subprocess
 import sys
@@ -38,7 +39,15 @@ def recent_acceleration(velocities, dt, limit=20):
     return acceleration
 
 
-def run_mission_episode(case, seed):
+def estimate_turn_rate(velocity, acceleration):
+    speed_squared = float(np.dot(velocity, velocity))
+    if speed_squared < 1e-9:
+        return 0.0
+    turn_rate = (velocity[0] * acceleration[1] - velocity[1] * acceleration[0]) / speed_squared
+    return float(np.clip(turn_rate, -math.pi, math.pi))
+
+
+def run_mission_episode(case, seed, *, recovery_mode="reset", innovation_floor=False):
     env = InterceptionEnv(
         pattern=case.scenario.profile,
         intruder_type=case.scenario.intruder_type,
@@ -52,7 +61,9 @@ def run_mission_episode(case, seed):
     controller = EarlySelectorController()
     observation, _ = env.reset(seed=seed)
     estimator_config = FullIMMConfig(
-        measurement_variance_m2=float(env.environment["radar_noise_std_m"]) ** 2
+        measurement_variance_m2=float(env.environment["radar_noise_std_m"]) ** 2,
+        recovery_mode=recovery_mode,
+        innovation_variance_floor=innovation_floor,
     )
     estimator = None
     last_timestamp = None
@@ -104,8 +115,9 @@ def run_mission_episode(case, seed):
             float(np.linalg.norm(np.asarray(baseline_state["acceleration"]) - truth_acceleration)),
         ])
         if env.steps % 20 == 0:
-            truth_state = np.concatenate((truth_position, truth_velocity, truth_acceleration, [0.0]))
-            nees.append(estimator.consistency(truth_state)["fused_nees"])
+            turn_rate = estimate_turn_rate(truth_velocity, truth_acceleration)
+            truth_state = np.concatenate((truth_position, truth_velocity, truth_acceleration, [turn_rate]))
+            nees.append(estimator.consistency(truth_state))
     if estimator is None:
         raise RuntimeError(f"No valid measurements for {case.case_id} seed {seed}")
     result = {}
@@ -116,8 +128,14 @@ def run_mission_episode(case, seed):
             "psd_failures": 0,
         }
         if name == "full_3d_imm":
-            finite_nees = [value for value in nees if value is not None and np.isfinite(value)]
+            finite_nees = [report["fused_nees"] for report in nees if report["fused_nees"] is not None and np.isfinite(report["fused_nees"])]
             extra["nees_consistency_fraction"] = sum(value <= estimator.config.nees_limit for value in finite_nees) / max(len(finite_nees), 1)
+            for block in ("position", "velocity", "acceleration", "turn_rate"):
+                values = [report["fused_block_nees"][block] for report in nees if report["fused_block_nees"][block] is not None and np.isfinite(report["fused_block_nees"][block])]
+                extra[f"{block}_nees_consistency_fraction"] = sum(value <= estimator.config.nees_limit for value in values) / max(len(values), 1)
+                extra[f"{block}_nees_p95"] = float(np.percentile(values, 95)) if values else None
+            conditions = [report["covariance_diagnostics"]["condition_number"] for report in nees if report["covariance_diagnostics"]["condition_number"] is not None]
+            extra["covariance_condition_p95"] = float(np.percentile(conditions, 95)) if conditions else None
             covariance = np.asarray(estimator.estimate()["covariance"])
             extra["psd_failures"] = int(not np.allclose(covariance, covariance.T) or not np.all(np.linalg.eigvalsh(covariance) > 0.0))
         result[name] = metrics(errors[name], timings[name], extra)
@@ -130,6 +148,8 @@ def main():
     parser.add_argument("--seed-start", type=int, default=1000)
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--scenarios", default="baseline-direct,degraded-track,agile-pop-up,spiral-noisy,crosswind-crossing")
+    parser.add_argument("--recovery-mode", choices=("covariance_inflation", "reset"), default="reset")
+    parser.add_argument("--innovation-floor", action="store_true")
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
     campaign = load_campaign(str(repo / "scenario_data" / "regression_campaign_v1.json"))
@@ -138,13 +158,23 @@ def main():
     for case_index, case in enumerate(campaign["cases"]):
         if case.case_id not in selected:
             continue
-        runs = [run_mission_episode(case, args.seed_start + case_index * 10000 + repeat) for repeat in range(args.repeats)]
+        runs = [
+            run_mission_episode(
+                case,
+                args.seed_start + case_index * 10000 + repeat,
+                recovery_mode=args.recovery_mode,
+                innovation_floor=args.innovation_floor,
+            )
+            for repeat in range(args.repeats)
+        ]
         episodes[case.case_id] = aggregate_runs(runs)
         print(f"Completed {case.case_id}: {args.repeats}", flush=True)
     revision = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
     report = build_report(episodes, revision)
     report["episodes_per_scenario"] = args.repeats
     report["seed_start"] = args.seed_start
+    report["recovery_mode"] = args.recovery_mode
+    report["innovation_variance_floor"] = args.innovation_floor
     report["aggregation"] = "RMSE pooled from per-episode MSE; p95 and timing percentiles are means of episode summaries; maxima are global."
     report["interpretation"] = "BLUE delayed/noisy measured-sensor replays; truth is scoring-only. Polynomial is not evaluated. This is shadow estimation evidence, not mission or real-time acceptance."
     args.output.parent.mkdir(parents=True, exist_ok=True)

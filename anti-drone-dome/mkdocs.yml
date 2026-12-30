@@ -106,6 +106,7 @@ nav:
       - Orin SM87 HITL runbook: validation/orin-sm87-hitl-acceptance.md
       - Orin read-only preflight and estimator A/B: validation/orin-readonly-preflight.md
       - Orin full-3D evidence track: validation/orin-full3d-evidence-track.md
+      - Covariance recovery review: validation/covariance-recovery-review.md
       - Camera replay acceptance matrix: validation/camera-replay-acceptance-matrix.md
       - Production and flight qualification matrix: validation/production-flight-qualification-matrix.md
       - Pi 5 versus Orin CPU-LIO replay: validation/pi-orin-lio-replay.md
