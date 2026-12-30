@@ -186,6 +186,29 @@ def test_covariance_inflation_preserves_mean_and_is_bounded():
     assert estimator.health(1.0)["recovery_mode"] == "covariance_inflation"
 
 
+def test_optional_wind_propagation_changes_position_not_velocity():
+    mean = np.zeros(10)
+    mean[:6] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    covariance = np.eye(10)
+    baseline, _ = Full3DIMMEstimator()._propagate(0, mean, covariance, 0.1)
+    windy, _ = Full3DIMMEstimator(FullIMMConfig(wind_mps=(1.0, -2.0, 0.5)))._propagate(0, mean, covariance, 0.1)
+    assert windy[:3] == pytest.approx(baseline[:3] + np.array([0.1, -0.2, 0.05]))
+    assert windy[3:6] == pytest.approx(baseline[3:6])
+    with pytest.raises(ValueError):
+        FullIMMConfig(wind_mps=(0.0, float("nan"), 0.0))
+
+
+def test_ct_specific_turn_noise_does_not_change_other_models():
+    config = FullIMMConfig(turn_rate_spectral_noise=0.01, ct_turn_rate_spectral_noise=0.1)
+    estimator = Full3DIMMEstimator(config)
+    cv_covariance = estimator._process_covariance(0.05, 0)
+    ct_covariance = estimator._process_covariance(0.05, 2)
+    assert cv_covariance[9, 9] == pytest.approx(0.0005)
+    assert ct_covariance[9, 9] == pytest.approx(0.005)
+    with pytest.raises(ValueError):
+        FullIMMConfig(ct_turn_rate_spectral_noise=-0.1)
+
+
 def test_consistency_reports_block_nees_and_covariance_condition():
     estimator = Full3DIMMEstimator()
     estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)

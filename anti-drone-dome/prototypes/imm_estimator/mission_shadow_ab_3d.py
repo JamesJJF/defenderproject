@@ -47,7 +47,17 @@ def estimate_turn_rate(velocity, acceleration):
     return float(np.clip(turn_rate, -math.pi, math.pi))
 
 
-def run_mission_episode(case, seed, *, recovery_mode="reset", innovation_floor=False):
+def run_mission_episode(
+    case,
+    seed,
+    *,
+    recovery_mode="reset",
+    innovation_floor=False,
+    wind_mode="none",
+    turn_noise=None,
+    ct_turn_noise=None,
+    recovery_rejections=None,
+):
     env = InterceptionEnv(
         pattern=case.scenario.profile,
         intruder_type=case.scenario.intruder_type,
@@ -60,10 +70,16 @@ def run_mission_episode(case, seed, *, recovery_mode="reset", innovation_floor=F
     )
     controller = EarlySelectorController()
     observation, _ = env.reset(seed=seed)
+    if wind_mode not in {"none", "measured"}:
+        raise ValueError("wind_mode must be none or measured")
     estimator_config = FullIMMConfig(
         measurement_variance_m2=float(env.environment["radar_noise_std_m"]) ** 2,
         recovery_mode=recovery_mode,
         innovation_variance_floor=innovation_floor,
+        wind_mps=tuple(float(value) for value in env.wind) if wind_mode == "measured" else (0.0, 0.0, 0.0),
+        turn_rate_spectral_noise=turn_noise,
+        ct_turn_rate_spectral_noise=ct_turn_noise,
+        nis_recovery_rejections=recovery_rejections if recovery_rejections is not None else 3,
     )
     estimator = None
     last_timestamp = None
@@ -150,6 +166,10 @@ def main():
     parser.add_argument("--scenarios", default="baseline-direct,degraded-track,agile-pop-up,spiral-noisy,crosswind-crossing")
     parser.add_argument("--recovery-mode", choices=("covariance_inflation", "reset"), default="reset")
     parser.add_argument("--innovation-floor", action="store_true")
+    parser.add_argument("--wind-mode", choices=("none", "measured"), default="none")
+    parser.add_argument("--turn-noise", type=float, default=None)
+    parser.add_argument("--ct-turn-noise", type=float, default=None)
+    parser.add_argument("--recovery-rejections", type=int, default=None)
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[2]
     campaign = load_campaign(str(repo / "scenario_data" / "regression_campaign_v1.json"))
@@ -164,6 +184,10 @@ def main():
                 args.seed_start + case_index * 10000 + repeat,
                 recovery_mode=args.recovery_mode,
                 innovation_floor=args.innovation_floor,
+                wind_mode=args.wind_mode,
+                turn_noise=args.turn_noise,
+                ct_turn_noise=args.ct_turn_noise,
+                recovery_rejections=args.recovery_rejections,
             )
             for repeat in range(args.repeats)
         ]
@@ -175,6 +199,10 @@ def main():
     report["seed_start"] = args.seed_start
     report["recovery_mode"] = args.recovery_mode
     report["innovation_variance_floor"] = args.innovation_floor
+    report["wind_mode"] = args.wind_mode
+    report["turn_rate_spectral_noise"] = args.turn_noise
+    report["ct_turn_rate_spectral_noise"] = args.ct_turn_noise
+    report["recovery_rejections"] = args.recovery_rejections
     report["aggregation"] = "RMSE pooled from per-episode MSE; p95 and timing percentiles are means of episode summaries; maxima are global."
     report["interpretation"] = "BLUE delayed/noisy measured-sensor replays; truth is scoring-only. Polynomial is not evaluated. This is shadow estimation evidence, not mission or real-time acceptance."
     args.output.parent.mkdir(parents=True, exist_ok=True)
