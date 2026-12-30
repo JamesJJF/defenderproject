@@ -13,6 +13,7 @@ from guidance.intercept import PurePursuitGuidance
 from guidance.setpoint import ned_to_enu
 from ml.observation import encode_observation, encode_observation_v2
 from ml.scenario_curriculum import sample_scenario
+from ml.kalman_track_estimator import KalmanTrackEstimator
 from scenarios import (
     ATTACK_PATTERNS,
     INTRUDER_TYPES,
@@ -138,12 +139,13 @@ class InterceptionEnv(gym.Env):
         self.track_confidence = 0.0
         self.sensed_intruder_position = self.intruder_position.copy()
         self._last_sensed_position = self.intruder_position.copy()
-        self._prev_sensed_position = self.intruder_position.copy()
-        self.estimated_intruder_velocity = np.zeros(3, dtype=np.float32)
-        self.estimated_intruder_acceleration = np.zeros(3, dtype=np.float32)
         self._sensor_history = deque(
             [self.intruder_position.copy()],
             maxlen=max(4, int(1.0 / self.dt) + 2),
+        )
+        self._track_estimator = KalmanTrackEstimator(
+            dt=self.dt,
+            meas_std=self.environment["radar_noise_std_m"],
         )
         self.sensor_age_s = 0.0
         self._evasion_phase = float(self.np_random.uniform(0.0, 2.0 * math.pi))
@@ -272,26 +274,20 @@ class InterceptionEnv(gym.Env):
                 )
             ).astype(np.float32)
             self._last_sensed_position = self.sensed_intruder_position.copy()
-        # Finite-difference velocity/accel from the delayed+noisy sensed positions
-        # so the controller never sees ground-truth velocity or zero acceleration.
-        dt = max(self.dt, 1e-6)
-        self.estimated_intruder_velocity = (
-            (self.sensed_intruder_position - self._prev_sensed_position) / dt
-        ).astype(np.float32)
-        # Simple low-pass on acceleration estimate to reduce differentiation noise
-        raw_accel = (self.estimated_intruder_velocity - getattr(self, "_prev_estimated_velocity", np.zeros(3))) / dt
-        alpha = 0.3
-        self.estimated_intruder_acceleration = (
-            alpha * raw_accel + (1.0 - alpha) * self.estimated_intruder_acceleration
-        ).astype(np.float32)
-        self._prev_estimated_velocity = self.estimated_intruder_velocity.copy()
-        self._prev_sensed_position = self.sensed_intruder_position.copy()
-
+            measurement_time_s = (self.steps - latency_steps) * self.dt
+            if (
+                self._track_estimator.last_measurement_time_s is None
+                or measurement_time_s > self._track_estimator.last_measurement_time_s
+            ):
+                self._track_estimator.update(
+                    self.sensed_intruder_position,
+                    measurement_time_s,
+                )
         encoder_args = (
             self.interceptor_position,
             self.interceptor_velocity,
             self.sensed_intruder_position,
-            self.estimated_intruder_velocity,
+            self.intruder_velocity,
             self.track_confidence,
             self.wind,
             self.steps / self.max_steps,
@@ -305,6 +301,7 @@ class InterceptionEnv(gym.Env):
         return encode_observation(*encoder_args)
 
     def controller_state(self):
+        track_estimate = self._track_estimator.state(self.steps * self.dt)
         return {
             "interceptor": {
                 "position": tuple(self.interceptor_position),
@@ -313,8 +310,11 @@ class InterceptionEnv(gym.Env):
             "track": {
                 "detected": self.track_confidence > 0.0,
                 "position_estimate": tuple(self.sensed_intruder_position),
-                "velocity": tuple(self.estimated_intruder_velocity),
-                "acceleration": tuple(self.estimated_intruder_acceleration),
+                "velocity": track_estimate["velocity"],
+                "acceleration": track_estimate["acceleration"],
+                "measurement_time_s": track_estimate["measurement_time_s"],
+                "projected_to_time_s": track_estimate["projected_to_time_s"],
+                "track_age_s": track_estimate["track_age_s"],
             },
         }
 
