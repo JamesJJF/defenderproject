@@ -230,8 +230,11 @@ class SITLBridge:
         yaw   = float(sp.yaw) if sp.yaw is not None else 0.0
 
         try:
+            if not hasattr(self, "_boot_time"):
+                self._boot_time = time.time()
+            time_boot_ms = int((time.time() - self._boot_time) * 1000) & 0xFFFFFFFF
             self._conn.mav.set_position_target_local_ned_send(
-                int(time.time() * 1000) & 0xFFFFFFFF,
+                time_boot_ms,
                 self._conn.target_system,
                 self._conn.target_component,
                 mavutil.mavlink.MAV_FRAME_LOCAL_NED,

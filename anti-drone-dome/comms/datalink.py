@@ -68,8 +68,11 @@ class DataLink:
             vy = int(vel[1] * 100) if len(vel) > 1 else 0
             vz = int(vel[2] * 100) if len(vel) > 2 else 0
 
+            if not hasattr(self, "_boot_time"):
+                self._boot_time = time.time()
+            time_boot_ms = int((time.time() - self._boot_time) * 1000) & 0xFFFFFFFF
             self._conn.mav.global_position_int_send(
-                int(time.time() * 1000) & 0xFFFFFFFF,
+                time_boot_ms,
                 lat,
                 lon,
                 alt,

@@ -138,6 +138,9 @@ class InterceptionEnv(gym.Env):
         self.track_confidence = 0.0
         self.sensed_intruder_position = self.intruder_position.copy()
         self._last_sensed_position = self.intruder_position.copy()
+        self._prev_sensed_position = self.intruder_position.copy()
+        self.estimated_intruder_velocity = np.zeros(3, dtype=np.float32)
+        self.estimated_intruder_acceleration = np.zeros(3, dtype=np.float32)
         self._sensor_history = deque(
             [self.intruder_position.copy()],
             maxlen=max(4, int(1.0 / self.dt) + 2),
@@ -269,11 +272,26 @@ class InterceptionEnv(gym.Env):
                 )
             ).astype(np.float32)
             self._last_sensed_position = self.sensed_intruder_position.copy()
+        # Finite-difference velocity/accel from the delayed+noisy sensed positions
+        # so the controller never sees ground-truth velocity or zero acceleration.
+        dt = max(self.dt, 1e-6)
+        self.estimated_intruder_velocity = (
+            (self.sensed_intruder_position - self._prev_sensed_position) / dt
+        ).astype(np.float32)
+        # Simple low-pass on acceleration estimate to reduce differentiation noise
+        raw_accel = (self.estimated_intruder_velocity - getattr(self, "_prev_estimated_velocity", np.zeros(3))) / dt
+        alpha = 0.3
+        self.estimated_intruder_acceleration = (
+            alpha * raw_accel + (1.0 - alpha) * self.estimated_intruder_acceleration
+        ).astype(np.float32)
+        self._prev_estimated_velocity = self.estimated_intruder_velocity.copy()
+        self._prev_sensed_position = self.sensed_intruder_position.copy()
+
         encoder_args = (
             self.interceptor_position,
             self.interceptor_velocity,
             self.sensed_intruder_position,
-            self.intruder_velocity,
+            self.estimated_intruder_velocity,
             self.track_confidence,
             self.wind,
             self.steps / self.max_steps,
@@ -295,8 +313,8 @@ class InterceptionEnv(gym.Env):
             "track": {
                 "detected": self.track_confidence > 0.0,
                 "position_estimate": tuple(self.sensed_intruder_position),
-                "velocity": tuple(self.intruder_velocity),
-                "acceleration": (0.0, 0.0, 0.0),
+                "velocity": tuple(self.estimated_intruder_velocity),
+                "acceleration": tuple(self.estimated_intruder_acceleration),
             },
         }
 

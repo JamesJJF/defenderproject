@@ -31,6 +31,7 @@ from swarm.coordinator import SwarmCoordinator  # noqa: E402
 from swarm.rf_link import RfLinkModel  # noqa: E402
 from swarm.scenario import SwarmScenario, get_swarm_scenario  # noqa: E402
 from swarm.telemetry import SwarmTelemetryPublisher, build_swarm_packet  # noqa: E402
+from sim.collision import swept_contact
 
 _DT = 0.05
 _INTERCEPTOR_ENDURANCE_S = 180.0   # full-power flight seconds to empty
@@ -210,6 +211,11 @@ def run_scenario(
             prev_states[iid] = order.state
 
         threat_by_id = {track["id"]: track for track in threat_tracks}
+        # Snapshot positions at the start of the step for swept contact.
+        for interceptor in active_interceptors:
+            interceptor._prev_position = interceptor.position.copy()
+        for threat in active_threats:
+            threat._prev_position = threat.position.copy()
         for interceptor in active_interceptors:
             order = plan.orders.get(interceptor.id)
             target = threat_by_id.get(order.assigned_threat_id) if order else None
@@ -259,7 +265,7 @@ def run_scenario(
 
         t += _DT
 
-        # Resolve intercepts (nearest interceptor within radius kills the threat).
+        # Resolve intercepts with swept (continuous) contact so fast motion cannot tunnel through the radius.
         for threat in active_threats:
             if threat.status != "ACTIVE":
                 continue
@@ -267,9 +273,16 @@ def run_scenario(
             for interceptor in active_interceptors:
                 if interceptor.expended:
                     continue
-                d = float(np.linalg.norm(interceptor.position - threat.position))
-                if d <= best_d:
-                    best_d, best = d, interceptor
+                # Use previous positions for the swept interval; fall back to current if unavailable.
+                int_prev = getattr(interceptor, "_prev_position", interceptor.position)
+                thr_prev = getattr(threat, "_prev_position", threat.position)
+                hit, dist, _ = swept_contact(
+                    int_prev, interceptor.position,
+                    thr_prev, threat.position,
+                    intercept_r,
+                )
+                if hit and dist <= best_d:
+                    best_d, best = dist, interceptor
             if best is not None:
                 threat.status = "NEUTRALIZED"
                 threat.resolved_time = t
