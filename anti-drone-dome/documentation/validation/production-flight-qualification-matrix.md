@@ -89,3 +89,8 @@ A person may hold multiple roles only if the program’s independence rules perm
 7. **Formal approval:** independent V&V, safety case, range approval, and external certification have not been completed.
 
 The current package is suitable for continued engineering and independent review, not for production or flight release. The next valid action is to close the covariance and forecast-validity blockers, then execute the SIL acceptance gates before any Orin, HITL, or flight campaign.
+
+The latest measured recovery-hotspot and continuity addendum is
+`recovery-hotspot-hitl-review.md`. It confirms **FLIGHT-NOT-READY** and
+**HITL-ENTRY-BLOCKED** on the fresh `5000000` seed block; it does not alter any
+requirement or approval in this matrix.
