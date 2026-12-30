@@ -411,6 +411,46 @@ def test_preserve_all_reset_retains_kinematics_and_default_zero_is_unchanged():
     assert default._probabilities == pytest.approx([0.7, 0.2, 0.1])
 
 
+def test_position_only_covariance_reset_preserves_nonposition_blocks():
+    estimator = estimator_with_kinematics("zero")
+    estimator.config = FullIMMConfig(
+        recovery_covariance_mode="position_only",
+        recovery_kinematics_mode="zero",
+    )
+    previous = estimator._covariances.copy()
+    estimator._reinitialize_after_persistent_nis(np.array([10.0, 20.0, 30.0]), 1.0, 99.0)
+    for model in range(3):
+        covariance = estimator._covariances[model]
+        assert covariance[:3, :3] == pytest.approx(np.eye(3) * 100.0)
+        assert covariance[3:, 3:] == pytest.approx(previous[model, 3:, 3:])
+        assert covariance[:3, 3:] == pytest.approx(np.zeros((3, 7)))
+        assert covariance[3:, :3] == pytest.approx(np.zeros((7, 3)))
+        assert covariance[9, 9] == pytest.approx(previous[model, 9, 9])
+        np.linalg.cholesky(covariance)
+    assert estimator._means[:, 3:10] == pytest.approx(np.zeros((3, 7)))
+
+
+def test_measurement_position_covariance_reset_and_full_default():
+    estimator = estimator_with_kinematics("zero")
+    estimator.config = FullIMMConfig(
+        recovery_covariance_mode="measurement_position",
+        recovery_kinematics_mode="zero",
+        measurement_variance_m2=2.5,
+    )
+    estimator._reinitialize_after_persistent_nis(np.array([10.0, 20.0, 30.0]), 1.0, 99.0)
+    for covariance in estimator._covariances:
+        assert covariance[:3, :3] == pytest.approx(np.eye(3) * 2.5)
+        assert np.diag(covariance)[3:9] == pytest.approx(np.full(6, 100.0))
+        assert covariance[9, 9] == pytest.approx(0.1)
+        np.linalg.cholesky(covariance)
+
+    default = estimator_with_kinematics("zero")
+    default._reinitialize_after_persistent_nis(np.array([10.0, 20.0, 30.0]), 1.0, 99.0)
+    for covariance in default._covariances:
+        assert np.diag(covariance)[:9] == pytest.approx(np.full(9, 100.0))
+        assert covariance[9, 9] == pytest.approx(0.1)
+
+
 def test_invalid_configuration_and_prediction_inputs():
     with pytest.raises(ValueError):
         FullIMMConfig(measurement_variance_m2=0.0)
@@ -418,6 +458,8 @@ def test_invalid_configuration_and_prediction_inputs():
         FullIMMConfig(recovery_mode="invalid")
     with pytest.raises(ValueError):
         FullIMMConfig(recovery_kinematics_mode="invalid")
+    with pytest.raises(ValueError):
+        FullIMMConfig(recovery_covariance_mode="invalid")
     with pytest.raises(ValueError):
         FullIMMConfig(recovery_covariance_scale=0.0)
     with pytest.raises(ValueError):

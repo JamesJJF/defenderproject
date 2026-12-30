@@ -35,6 +35,7 @@ class FullIMMConfig:
     recovery_variance: float = 100.0
     recovery_mode: str = "reset"
     recovery_kinematics_mode: str = "zero"
+    recovery_covariance_mode: str = "full"
     recovery_covariance_scale: float = 10.0
     recovery_covariance_cap: float = 1e12
     recovery_max_position_step_m: float = 100.0
@@ -69,6 +70,8 @@ class FullIMMConfig:
             raise ValueError("recovery_mode must be covariance_inflation or reset")
         if self.recovery_kinematics_mode not in {"zero", "preserve_velocity", "preserve_all"}:
             raise ValueError("recovery_kinematics_mode must be zero, preserve_velocity, or preserve_all")
+        if self.recovery_covariance_mode not in {"full", "position_only", "measurement_position"}:
+            raise ValueError("recovery_covariance_mode must be full, position_only, or measurement_position")
         if isinstance(self.nis_recovery_rejections, bool) or not isinstance(self.nis_recovery_rejections, int) or self.nis_recovery_rejections <= 0:
             raise ValueError("nis_recovery_rejections must be a positive integer")
         if isinstance(self.innovation_window, bool) or not isinstance(self.innovation_window, int) or self.innovation_window <= 0:
@@ -305,6 +308,7 @@ class Full3DIMMEstimator:
                 self._last_error = "reset position gate rejected implausible measurement; covariance inflated"
             else:
                 previous_means = self._means.copy()
+                previous_covariances = self._covariances.copy()
                 previous_probabilities = self._probabilities.copy()
                 self._means = np.zeros((3, _STATE_SIZE), dtype=float)
                 if self.config.recovery_kinematics_mode in {"preserve_velocity", "preserve_all"}:
@@ -318,7 +322,20 @@ class Full3DIMMEstimator:
                 self._covariances = np.repeat(
                     np.eye(_STATE_SIZE)[None, :, :] * self.config.recovery_variance, 3, axis=0
                 )
-                self._covariances[:, 9, 9] = 0.1
+                if self.config.recovery_covariance_mode == "position_only":
+                    for model in range(3):
+                        self._covariances[model, 3:, 3:] = previous_covariances[model, 3:, 3:]
+                        self._covariances[model, :3, 3:] = 0.0
+                        self._covariances[model, 3:, :3] = 0.0
+                else:
+                    self._covariances[:, 9, 9] = 0.1
+                if self.config.recovery_covariance_mode == "measurement_position":
+                    self._covariances[:, :3, :3] = (
+                        np.eye(3) * self.config.measurement_variance_m2
+                    )
+                self._covariances = np.stack([
+                    self._cap_covariance(covariance) for covariance in self._covariances
+                ])
                 self._last_error = "persistent NIS inconsistency; bounded recovery reinitialization"
         self._last_timestamp_s = float(timestamp_s)
         self._last_nis = float(fused_nis)
@@ -579,6 +596,7 @@ class Full3DIMMEstimator:
             "recovery_position_gate_rejections": self.recovery_position_gate_rejections,
             "recovery_mode": self.config.recovery_mode,
             "recovery_kinematics_mode": self.config.recovery_kinematics_mode,
+            "recovery_covariance_mode": self.config.recovery_covariance_mode,
             "innovation_variance_floor_enabled": self.config.innovation_variance_floor,
             "innovation_variance_floor_m2": (
                 None if not self._innovation_history else np.mean(np.asarray(self._innovation_history) ** 2, axis=0).tolist()
