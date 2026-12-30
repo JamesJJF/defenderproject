@@ -114,6 +114,57 @@ estimated wind.
 The trace count exactly matches the corrected campaign's two baseline-direct
 recoveries. Both arms have zero PSD failures.
 
+## Fresh scenario/seed-blocked holdout
+
+A new seed block starting at `5000000` was checked against stored experiment
+metadata and found unused. Four fresh seeds per scenario were evaluated with the
+same corrected no-wind estimator, CT-only diffusion `0.1`, reset recovery, trace
+limits, controller, and thresholds. No source change was made for this holdout.
+
+| Scenario | No-wind position / velocity RMSE | CA position / velocity RMSE | Accuracy gate | Recoveries | Fused-NEES fraction |
+|---|---:|---:|---|---:|---:|
+| Baseline-direct | 0.9338 m / 6.7144 m/s | **0.8784 m / 4.7205 m/s** | Fail | 5 | 0.0000 |
+| Crosswind-crossing | **2.8462 m / 18.5043 m/s** | 4.6110 m / 23.6920 m/s | Pass | 26 | 0.0000 |
+| Degraded-track | **4.2330 m / 7.2191 m/s** | 5.4393 m / 10.5311 m/s | Pass | 0 | 0.0297 |
+| Agile-pop-up | **5.3781 m / 16.4808 m/s** | 8.2103 m / 23.3534 m/s | Pass | 8 | 0.0000 |
+| Spiral-noisy | **5.1958 m / 12.7839 m/s** | 6.1465 m / 14.8106 m/s | Pass | 0 | 0.0000 |
+
+The earlier 5/5 accuracy-first result therefore does not generalize to this
+holdout: accuracy-first promotion is **false at 4/5**. Baseline-direct position
+RMSE and velocity RMSE also regress relative to the original corrected block.
+
+The trace campaign independently observed the same recovery count in every
+scenario: 5 baseline-direct, 26 crosswind, 8 agile-pop-up, and zero on
+degraded-track and spiral-noisy. All 39 events were ordinary measurement resets;
+none involved association, a reset-gate rejection, a dropped trace, an invalid
+update, or a PSD failure. The maximum reset-gate distance was 21.1095 m.
+
+Crosswind seed `5020002` accounts for 16 of the 26 crosswind recoveries and is
+the largest recovery hotspot. Baseline seed `5000000` has 3 of 5 baseline
+recoveries. Agile-pop-up recoveries are distributed 3/2/1/2 across its four
+seeds. Aggregate capture-time noise RMSE is 2.7892 m, latency-motion RMSE is
+4.3114 m, and pre-reset prediction RMSE is 10.2675 m. Post-reset outcomes are
+162 accepted and 26 rejected (0.8617 accepted fraction); 34 traces complete
+their five-update windows and five are superseded by another recovery.
+
+The trace/association, zero-invalid-update, and zero-PSD gates pass in every
+scenario. Fused and all-block NEES gates fail in every scenario, so the combined
+experimental gate remains **false**. These results reinforce prediction/model
+consistency—not association or catastrophic reset measurements—as the next
+research target. They do not justify controller changes or operational adoption.
+
+Reproduction commands from `anti-drone-dome/`:
+
+```bash
+python prototypes/imm_estimator/mission_shadow_ab_3d.py \
+  --output holdout5000000_no_wind.json --seed-start 5000000 \
+  --repeats 4 --recovery-mode reset --ct-turn-noise 0.1
+python prototypes/imm_estimator/recovery_trace_audit.py \
+  --output holdout5000000_recovery_traces.json --seed-start 5000000 \
+  --repeats 4 --scenarios baseline-direct,degraded-track,agile-pop-up,spiral-noisy,crosswind-crossing \
+  --ct-turn-noise 0.1 --max-events 64 --post-reset-measurements 5
+```
+
 ## Quality and disposition
 
 The focused suite passes **52 tests**, covering post-rejection clock recovery,
