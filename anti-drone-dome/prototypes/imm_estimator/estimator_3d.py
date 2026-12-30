@@ -27,6 +27,7 @@ class FullIMMConfig:
     process_variance_turn_rate_rad2ps2: float = 1e-5
     process_noise_jerk: float | None = 5.0
     turn_rate_spectral_noise: float | None = 0.01
+    ct_turn_rate_spectral_noise: float | None = None
     cv_process_noise_scale: float = 0.1
     nis_recovery_rejections: int = 3
     recovery_variance: float = 100.0
@@ -36,6 +37,7 @@ class FullIMMConfig:
     innovation_variance_floor: bool = False
     innovation_window: int = 20
     innovation_scale: float = 1.0
+    wind_mps: tuple[float, float, float] = (0.0, 0.0, 0.0)
     nis_limit: float = 11.344866730144373
     nees_limit: float = 23.20925015837736
     max_acceleration_mps2: float = 20.0
@@ -52,13 +54,15 @@ class FullIMMConfig:
             value = getattr(self, name)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive")
+        if len(self.wind_mps) != 3 or not all(math.isfinite(value) for value in self.wind_mps):
+            raise ValueError("wind_mps must contain three finite values")
         if self.recovery_mode not in {"covariance_inflation", "reset"}:
             raise ValueError("recovery_mode must be covariance_inflation or reset")
         if isinstance(self.nis_recovery_rejections, bool) or not isinstance(self.nis_recovery_rejections, int) or self.nis_recovery_rejections <= 0:
             raise ValueError("nis_recovery_rejections must be a positive integer")
         if isinstance(self.innovation_window, bool) or not isinstance(self.innovation_window, int) or self.innovation_window <= 0:
             raise ValueError("innovation_window must be a positive integer")
-        for name in ("process_noise_jerk", "turn_rate_spectral_noise"):
+        for name in ("process_noise_jerk", "turn_rate_spectral_noise", "ct_turn_rate_spectral_noise"):
             value = getattr(self, name)
             if value is not None and (not math.isfinite(value) or value <= 0.0):
                 raise ValueError(f"{name} must be finite and positive when provided")
@@ -171,9 +175,12 @@ class Full3DIMMEstimator:
             covariance[np.ix_(indices, indices)] = white_jerk
             covariance[axis, axis] += self.config.process_variance_position_m2 * dt * dt
             covariance[axis + 3, axis + 3] += self.config.process_variance_velocity_m2ps2 * dt * dt
+        spectral_noise = self.config.turn_rate_spectral_noise
+        if model == 2 and self.config.ct_turn_rate_spectral_noise is not None:
+            spectral_noise = self.config.ct_turn_rate_spectral_noise
         turn_noise = (
-            self.config.turn_rate_spectral_noise * dt
-            if self.config.turn_rate_spectral_noise is not None
+            spectral_noise * dt
+            if spectral_noise is not None
             else self.config.process_variance_turn_rate_rad2ps2 * dt * dt
         )
         covariance[9, 9] = turn_noise
@@ -194,6 +201,7 @@ class Full3DIMMEstimator:
                 propagated[3] = vx * cosine - vy * sine
                 propagated[4] = vx * sine + vy * cosine
                 propagated[5] = vz
+        propagated[:3] += np.asarray(self.config.wind_mps, dtype=float) * dt
         covariance = self._symmetrize(
             transition @ covariance @ transition.T + self._process_covariance(dt, model)
         )
@@ -497,6 +505,7 @@ class Full3DIMMEstimator:
             "innovation_variance_floor_m2": (
                 None if not self._innovation_history else np.mean(np.asarray(self._innovation_history) ** 2, axis=0).tolist()
             ),
+            "wind_mps": list(self.config.wind_mps),
             "last_error": self._last_error,
             "hardware_actuation_authorized": False,
         }
