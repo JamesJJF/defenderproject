@@ -161,13 +161,13 @@ def test_persistent_nis_inconsistency_reinitializes_bounded_and_recovers():
     estimator = Full3DIMMEstimator(FullIMMConfig(recovery_mode="reset"))
     estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
     for index in range(3):
-        health = estimator.update([1e6, 0.0, 0.0], 0.05, 0.10 + index * 0.05)
+        health = estimator.update([10.0, 0.0, 0.0], 0.05, 0.10 + index * 0.05)
     assert health["recovery_reinitializations"] == 1
     assert np.all(np.isfinite(estimator.estimate()["position_m"]))
     np.linalg.cholesky(np.asarray(estimator.estimate()["covariance"]))
-    recovered = estimator.update([1e6 + 0.1, 0.0, 0.0], 0.05, 0.30)
+    recovered = estimator.update([10.1, 0.0, 0.0], 0.05, 0.30)
     assert recovered["fresh"] is True
-    assert estimator.estimate()["position_m"][0] > 1e5
+    assert estimator.estimate()["position_m"][0] > 1.0
 
 
 def test_covariance_inflation_preserves_mean_and_is_bounded():
@@ -237,6 +237,104 @@ def test_innovation_floor_preserves_point_estimates_and_excludes_outliers():
     assert estimator.health(0.1)["innovation_variance_floor_enabled"] is True
 
 
+def test_reset_position_gate_preserves_valid_state_and_allows_recovery():
+    estimator = Full3DIMMEstimator()
+    estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
+    for index in range(3):
+        estimator.update([1e6, 0.0, 0.0], 0.05, 0.10 + index * 0.05)
+    assert estimator.recovery_position_gate_rejections == 1
+    assert estimator.estimate()["position_m"][0] == pytest.approx(0.0, abs=1e-9)
+    recovered = estimator.update([0.1, 0.0, 0.0], 0.05, 0.30)
+    assert recovered["fresh"] is True
+
+
+def test_residual_wind_uses_accepted_samples_and_propagates_covariance():
+    from prototypes.forecasting.residual_wind import ResidualWindConfig
+
+    estimator = Full3DIMMEstimator(FullIMMConfig(
+        residual_wind_estimation=True,
+        residual_wind_config=ResidualWindConfig(window=6, min_samples=3),
+    ))
+    for index in range(6):
+        health = estimator.update([0.1 * index * 0.05, 0.0, 0.0], 0.05, index * 0.05)
+    estimate = health["residual_wind_estimate"]
+    assert estimate["valid"] is True
+    assert estimate["wind_mps"][0] > 0.0
+    assert all(value > 0.0 and math.isfinite(value) for value in estimate["covariance_m2ps2"])
+    assert health["wind_covariance_m2ps2"] == pytest.approx(estimate["covariance_m2ps2"])
+    covariance = estimator._process_covariance(0.05, 0)
+    zero_wind_covariance = Full3DIMMEstimator()._process_covariance(0.05, 0)
+    assert np.all(np.diag(covariance)[:6] >= np.diag(zero_wind_covariance)[:6])
+    assert covariance[0, 0] > zero_wind_covariance[0, 0]
+    assert covariance[3, 3] > zero_wind_covariance[3, 3]
+
+    rejected = estimator.update([1e6, 0.0, 0.0], 0.05, 0.30)
+    assert rejected["rejected_samples"] == 1
+    assert len(estimator._residual_wind._residuals) == 6
+
+
+def test_residual_wind_stale_health_clears_wind_and_later_valid_measurement_recovers():
+    from prototypes.forecasting.residual_wind import ResidualWindConfig
+
+    estimator = Full3DIMMEstimator(FullIMMConfig(
+        residual_wind_estimation=True,
+        residual_wind_config=ResidualWindConfig(
+            window=3, min_samples=2, stale_timeout_s=0.1
+        ),
+    ))
+    for index in range(3):
+        estimator.update([0.0, 0.0, 0.0], 0.05, index * 0.05)
+    assert estimator.health(0.10)["residual_wind_estimate"]["valid"] is True
+    stale = estimator.health(0.25)
+    assert stale["wind_mps"] == [0.0, 0.0, 0.0]
+    assert stale["wind_covariance_m2ps2"] == [0.0, 0.0, 0.0]
+    assert stale["residual_wind_estimate"]["valid"] is False
+    recovered = estimator.update([0.01, 0.0, 0.0], 0.15, 0.25)
+    assert recovered["fresh"] is True
+    assert estimator.estimate()["hardware_actuation_authorized"] is False
+
+
+def test_persistent_nis_recovery_clears_residual_wind_track_history():
+    from prototypes.forecasting.residual_wind import ResidualWindConfig
+
+    estimator = Full3DIMMEstimator(FullIMMConfig(
+        residual_wind_estimation=True,
+        residual_wind_config=ResidualWindConfig(window=4, min_samples=2),
+    ))
+    for index in range(4):
+        estimator.update([0.0, 0.0, 0.0], 0.05, index * 0.05)
+    assert estimator.health(0.15)["residual_wind_estimate"]["valid"] is True
+    for index in range(3):
+        health = estimator.update([10.0, 0.0, 0.0], 0.05, 0.20 + index * 0.05)
+    assert health["recovery_reinitializations"] == 1
+    assert health["residual_wind_estimate"]["valid"] is False
+    assert health["residual_wind_estimate"]["reason"] == "insufficient residual history"
+    assert health["wind_mps"] == [0.0, 0.0, 0.0]
+    assert health["wind_covariance_m2ps2"] == [0.0, 0.0, 0.0]
+    assert len(estimator._residual_wind._residuals) == 0
+
+
+def test_invalid_wind_inputs_fail_closed_and_defaults_remain_unchanged():
+    estimator = Full3DIMMEstimator()
+    assert estimator.config.recovery_mode == "reset"
+    assert estimator.config.innovation_variance_floor is False
+    assert estimator.config.residual_wind_estimation is False
+    assert estimator.config.wind_mps == (0.0, 0.0, 0.0)
+    assert estimator.config.wind_covariance_m2ps2 == (0.0, 0.0, 0.0)
+    before = estimator.config
+    for wind, covariance in (
+        ([math.nan, 0.0, 0.0], [0.0, 0.0, 0.0]),
+        ([0.0, 0.0], [0.0, 0.0, 0.0]),
+        ([0.0, 0.0, 0.0], [-1.0, 0.0, 0.0]),
+        ([0.0, 0.0, 0.0], [0.0, math.inf, 0.0]),
+    ):
+        with pytest.raises(ValueError):
+            estimator.set_wind(wind, covariance)
+        assert estimator.config == before
+    with pytest.raises(ValueError):
+        FullIMMConfig(wind_covariance_m2ps2=(0.0, -1.0, 0.0))
+
+
 def test_invalid_configuration_and_prediction_inputs():
     with pytest.raises(ValueError):
         FullIMMConfig(measurement_variance_m2=0.0)
@@ -248,6 +346,8 @@ def test_invalid_configuration_and_prediction_inputs():
         FullIMMConfig(innovation_scale=0.0)
     with pytest.raises(ValueError):
         FullIMMConfig(innovation_window=0)
+    with pytest.raises(ValueError):
+        FullIMMConfig(recovery_max_position_step_m=0.0)
     estimator = Full3DIMMEstimator()
     with pytest.raises(ValueError):
         estimator.predict(-1.0)
