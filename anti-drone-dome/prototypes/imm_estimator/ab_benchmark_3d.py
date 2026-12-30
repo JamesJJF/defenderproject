@@ -90,6 +90,8 @@ def run_episode(model, seed, *, steps=240, dt=0.05, noise_std=0.3):
             started = time.perf_counter_ns()
             previous_timestamp = last_timestamps[name]
             elapsed = dt if previous_timestamp is None else timestamp - previous_timestamp
+            if name == "full_3d_imm" and estimator.last_update_timestamp_s is not None:
+                elapsed = timestamp - estimator.last_update_timestamp_s
             if not dropout:
                 if name == "full_3d_imm":
                     estimator.update(measurement, elapsed, timestamp)
@@ -97,7 +99,10 @@ def run_episode(model, seed, *, steps=240, dt=0.05, noise_std=0.3):
                     estimator.update(measurement, timestamp)
                 last_timestamps[name] = timestamp
             if name == "full_3d_imm" and dropout:
-                state = estimator.predict(timestamp - last_timestamps[name])
+                state_timestamp = estimator.last_update_timestamp_s
+                state = estimator.predict(timestamp - (
+                    state_timestamp if state_timestamp is not None else last_timestamps[name]
+                ))
             else:
                 state = estimator.estimate() if name == "full_3d_imm" else estimator.state(timestamp)
             timings[name].append((time.perf_counter_ns() - started) / 1000.0)
@@ -170,10 +175,35 @@ def aggregate_runs(runs):
             "runtime_us_max": max(item["runtime_us_max"] for item in selected),
             "runtime_us_mean": statistics.fmean(item["runtime_us_mean"] for item in selected),
             "rejected_or_invalid": sum(item["rejected_or_invalid"] for item in selected),
+            "rejection_metrics_instrumented": all(
+                item.get("rejection_metrics_instrumented", name == "full_3d_imm") for item in selected
+            ),
             "recovery_reinitializations": sum(item.get("recovery_reinitializations", 0) for item in selected),
+            "recovery_position_gate_rejections": sum(item.get("recovery_position_gate_rejections", 0) for item in selected),
             "psd_failures": sum(item["psd_failures"] for item in selected),
         }
         if name == "full_3d_imm":
+            if all("residual_wind_valid_samples" in item for item in selected):
+                total_samples = sum(item["residual_wind_samples"] for item in selected)
+                valid_samples = sum(item["residual_wind_valid_samples"] for item in selected)
+                aggregated["residual_wind_estimation_enabled"] = all(
+                    item["residual_wind_estimation_enabled"] for item in selected
+                )
+                aggregated["residual_wind_samples"] = total_samples
+                aggregated["residual_wind_valid_samples"] = valid_samples
+                aggregated["residual_wind_valid_fraction"] = (
+                    valid_samples / total_samples if total_samples else 0.0
+                )
+                error_samples = sum(item["residual_wind_error_samples"] for item in selected)
+                squared_error_sum = sum(
+                    item["residual_wind_error_samples"] * item["residual_wind_error_rmse_mps"] ** 2
+                    for item in selected
+                    if item["residual_wind_error_rmse_mps"] is not None
+                )
+                aggregated["residual_wind_error_samples"] = error_samples
+                aggregated["residual_wind_error_rmse_mps"] = (
+                    float(np.sqrt(squared_error_sum / error_samples)) if error_samples else None
+                )
             aggregated["nees_consistency_fraction"] = statistics.fmean(item["nees_consistency_fraction"] for item in selected)
             for block in ("position", "velocity", "acceleration", "turn_rate"):
                 fraction_key = f"{block}_nees_consistency_fraction"

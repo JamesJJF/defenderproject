@@ -52,6 +52,8 @@ def run_mission_episode(
     seed,
     *,
     recovery_mode="reset",
+    recovery_kinematics="zero",
+    recovery_covariance="full",
     innovation_floor=False,
     wind_mode="none",
     turn_noise=None,
@@ -70,12 +72,15 @@ def run_mission_episode(
     )
     controller = EarlySelectorController()
     observation, _ = env.reset(seed=seed)
-    if wind_mode not in {"none", "measured"}:
-        raise ValueError("wind_mode must be none or measured")
+    if wind_mode not in {"none", "measured", "residual"}:
+        raise ValueError("wind_mode must be none, measured, or residual")
     estimator_config = FullIMMConfig(
         measurement_variance_m2=float(env.environment["radar_noise_std_m"]) ** 2,
         recovery_mode=recovery_mode,
+        recovery_kinematics_mode=recovery_kinematics,
+        recovery_covariance_mode=recovery_covariance,
         innovation_variance_floor=innovation_floor,
+        residual_wind_estimation=wind_mode == "residual",
         wind_mps=tuple(float(value) for value in env.wind) if wind_mode == "measured" else (0.0, 0.0, 0.0),
         turn_rate_spectral_noise=turn_noise,
         ct_turn_rate_spectral_noise=ct_turn_noise,
@@ -91,6 +96,8 @@ def run_mission_episode(
     errors = {"full_3d_imm": [], "kalman_ca": []}
     timings = {"full_3d_imm": [], "kalman_ca": []}
     nees = []
+    residual_wind_valid = []
+    residual_wind_errors = []
     velocity_history = [env.intruder_velocity.copy()]
     terminated = truncated = False
     while not (terminated or truncated):
@@ -106,11 +113,24 @@ def run_mission_episode(
             last_timestamp = timestamp
         elif timestamp > last_timestamp:
             started = time.perf_counter_ns()
-            estimator.update(position, timestamp - last_timestamp, timestamp)
+            state_timestamp = estimator.last_update_timestamp_s
+            update_dt = timestamp - (state_timestamp if state_timestamp is not None else last_timestamp)
+            estimator.update(position, update_dt, timestamp)
             timings["full_3d_imm"].append((time.perf_counter_ns() - started) / 1000.0)
             last_timestamp = timestamp
         current_time = env.steps * env.dt
-        age = current_time - last_timestamp
+        residual_estimate = (
+            estimator._residual_wind.estimate(current_time)
+            if estimator.config.residual_wind_estimation else None
+        )
+        residual_wind_valid.append(bool(residual_estimate and residual_estimate["valid"]))
+        if residual_estimate and residual_estimate["valid"]:
+            # Scenario wind is scoring-only and is never passed to the estimator.
+            residual_wind_errors.append(float(np.linalg.norm(
+                np.asarray(residual_estimate["wind_mps"], dtype=float) - env.wind
+            )))
+        state_timestamp = estimator.last_update_timestamp_s
+        age = current_time - (state_timestamp if state_timestamp is not None else last_timestamp)
         full_state = estimator.predict(age) if age > 1e-9 else estimator.estimate()
         started = time.perf_counter_ns()
         baseline_state = env._track_estimator.state(current_time)
@@ -139,11 +159,29 @@ def run_mission_episode(
     result = {}
     for name in errors:
         extra = {
-            "rejected_or_invalid": estimator.rejected_samples + estimator.invalid_samples,
+            "rejected_or_invalid": estimator.rejected_samples + estimator.invalid_samples if name == "full_3d_imm" else 0,
+            "rejection_metrics_instrumented": name == "full_3d_imm",
             "recovery_reinitializations": estimator.recovery_reinitializations if name == "full_3d_imm" else 0,
             "psd_failures": 0,
         }
         if name == "full_3d_imm":
+            residual_estimate = (
+                estimator._residual_wind.estimate(env.steps * env.dt)
+                if estimator.config.residual_wind_estimation else None
+            )
+            extra["recovery_position_gate_rejections"] = estimator.recovery_position_gate_rejections
+            extra["residual_wind_estimation_enabled"] = estimator.config.residual_wind_estimation
+            extra["residual_wind_estimate"] = residual_estimate
+            extra["residual_wind_samples"] = len(residual_wind_valid)
+            extra["residual_wind_valid_samples"] = sum(residual_wind_valid)
+            extra["residual_wind_valid_fraction"] = (
+                sum(residual_wind_valid) / len(residual_wind_valid) if residual_wind_valid else 0.0
+            )
+            extra["residual_wind_error_samples"] = len(residual_wind_errors)
+            extra["residual_wind_error_rmse_mps"] = (
+                float(np.sqrt(np.mean(np.square(residual_wind_errors))))
+                if residual_wind_errors else None
+            )
             finite_nees = [report["fused_nees"] for report in nees if report["fused_nees"] is not None and np.isfinite(report["fused_nees"])]
             extra["nees_consistency_fraction"] = sum(value <= estimator.config.nees_limit for value in finite_nees) / max(len(finite_nees), 1)
             for block in ("position", "velocity", "acceleration", "turn_rate"):
@@ -165,8 +203,10 @@ def main():
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--scenarios", default="baseline-direct,degraded-track,agile-pop-up,spiral-noisy,crosswind-crossing")
     parser.add_argument("--recovery-mode", choices=("covariance_inflation", "reset"), default="reset")
+    parser.add_argument("--recovery-kinematics", choices=("zero", "preserve_velocity", "preserve_all"), default="zero")
+    parser.add_argument("--recovery-covariance", choices=("full", "position_only", "measurement_position"), default="full")
     parser.add_argument("--innovation-floor", action="store_true")
-    parser.add_argument("--wind-mode", choices=("none", "measured"), default="none")
+    parser.add_argument("--wind-mode", choices=("none", "measured", "residual"), default="none")
     parser.add_argument("--turn-noise", type=float, default=None)
     parser.add_argument("--ct-turn-noise", type=float, default=None)
     parser.add_argument("--recovery-rejections", type=int, default=None)
@@ -183,6 +223,8 @@ def main():
                 case,
                 args.seed_start + case_index * 10000 + repeat,
                 recovery_mode=args.recovery_mode,
+                recovery_kinematics=args.recovery_kinematics,
+                recovery_covariance=args.recovery_covariance,
                 innovation_floor=args.innovation_floor,
                 wind_mode=args.wind_mode,
                 turn_noise=args.turn_noise,
@@ -198,6 +240,8 @@ def main():
     report["episodes_per_scenario"] = args.repeats
     report["seed_start"] = args.seed_start
     report["recovery_mode"] = args.recovery_mode
+    report["recovery_kinematics_mode"] = args.recovery_kinematics
+    report["recovery_covariance_mode"] = args.recovery_covariance
     report["innovation_variance_floor"] = args.innovation_floor
     report["wind_mode"] = args.wind_mode
     report["turn_rate_spectral_noise"] = args.turn_noise

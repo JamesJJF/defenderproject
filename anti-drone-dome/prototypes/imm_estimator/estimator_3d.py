@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import math
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 import numpy as np
+
+from prototypes.forecasting.residual_wind import ResidualWindConfig, ResidualWindEstimator
 
 _STATE_SIZE = 10
 _MEASUREMENT_SIZE = 3
@@ -32,12 +34,18 @@ class FullIMMConfig:
     nis_recovery_rejections: int = 3
     recovery_variance: float = 100.0
     recovery_mode: str = "reset"
+    recovery_kinematics_mode: str = "zero"
+    recovery_covariance_mode: str = "full"
     recovery_covariance_scale: float = 10.0
     recovery_covariance_cap: float = 1e12
+    recovery_max_position_step_m: float = 100.0
     innovation_variance_floor: bool = False
     innovation_window: int = 20
     innovation_scale: float = 1.0
     wind_mps: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    wind_covariance_m2ps2: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    residual_wind_estimation: bool = False
+    residual_wind_config: ResidualWindConfig = field(default_factory=ResidualWindConfig)
     nis_limit: float = 11.344866730144373
     nees_limit: float = 23.20925015837736
     max_acceleration_mps2: float = 20.0
@@ -49,15 +57,21 @@ class FullIMMConfig:
             "process_variance_velocity_m2ps2", "process_variance_acceleration_m2ps4",
             "process_variance_turn_rate_rad2ps2", "nis_limit", "nees_limit",
             "max_acceleration_mps2", "stale_timeout_s", "cv_process_noise_scale", "recovery_variance",
-            "recovery_covariance_scale", "recovery_covariance_cap", "innovation_scale",
+            "recovery_covariance_scale", "recovery_covariance_cap", "innovation_scale", "recovery_max_position_step_m",
         ):
             value = getattr(self, name)
             if not math.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and positive")
         if len(self.wind_mps) != 3 or not all(math.isfinite(value) for value in self.wind_mps):
             raise ValueError("wind_mps must contain three finite values")
+        if len(self.wind_covariance_m2ps2) != 3 or not all(math.isfinite(value) and value >= 0.0 for value in self.wind_covariance_m2ps2):
+            raise ValueError("wind_covariance_m2ps2 must contain three non-negative finite values")
         if self.recovery_mode not in {"covariance_inflation", "reset"}:
             raise ValueError("recovery_mode must be covariance_inflation or reset")
+        if self.recovery_kinematics_mode not in {"zero", "preserve_velocity", "preserve_all"}:
+            raise ValueError("recovery_kinematics_mode must be zero, preserve_velocity, or preserve_all")
+        if self.recovery_covariance_mode not in {"full", "position_only", "measurement_position"}:
+            raise ValueError("recovery_covariance_mode must be full, position_only, or measurement_position")
         if isinstance(self.nis_recovery_rejections, bool) or not isinstance(self.nis_recovery_rejections, int) or self.nis_recovery_rejections <= 0:
             raise ValueError("nis_recovery_rejections must be a positive integer")
         if isinstance(self.innovation_window, bool) or not isinstance(self.innovation_window, int) or self.innovation_window <= 0:
@@ -101,8 +115,15 @@ class Full3DIMMEstimator:
         self.invalid_samples = 0
         self.model_transitions = 0
         self.recovery_reinitializations = 0
+        self.recovery_position_gate_rejections = 0
         self._nis_rejection_streak = 0
         self._innovation_history = deque(maxlen=self.config.innovation_window)
+        self._residual_wind = ResidualWindEstimator(self.config.residual_wind_config)
+
+    @property
+    def last_update_timestamp_s(self):
+        """Timestamp of the state actually advanced by the estimator."""
+        return self._last_timestamp_s
 
     @staticmethod
     def _symmetrize(covariance):
@@ -184,7 +205,33 @@ class Full3DIMMEstimator:
             else self.config.process_variance_turn_rate_rad2ps2 * dt * dt
         )
         covariance[9, 9] = turn_noise
+        wind_covariance = np.diag(np.asarray(self.config.wind_covariance_m2ps2, dtype=float))
+        covariance[:3, :3] += wind_covariance * dt * dt
+        covariance[3:6, 3:6] += wind_covariance
         return covariance
+
+    def set_wind(self, wind_mps, covariance_m2ps2=(0.0, 0.0, 0.0)):
+        wind = np.asarray(wind_mps, dtype=float)
+        covariance = np.asarray(covariance_m2ps2, dtype=float)
+        if wind.shape != (3,) or covariance.shape != (3,) or not np.all(np.isfinite(wind)) or not np.all(np.isfinite(covariance)) or np.any(covariance < 0.0):
+            raise ValueError("wind and covariance must contain three finite values; covariance must be non-negative")
+        wind_values = tuple(float(value) for value in wind)
+        covariance_values = tuple(float(value) for value in covariance)
+        if wind_values == self.config.wind_mps and covariance_values == self.config.wind_covariance_m2ps2:
+            return
+        self.config = replace(
+            self.config, wind_mps=wind_values, wind_covariance_m2ps2=covariance_values
+        )
+
+    def _update_residual_wind(self, measurement, predicted_positions, nis_values, dt, timestamp_s):
+        if not self.config.residual_wind_estimation:
+            return
+        best_model = int(np.argmin(nis_values))
+        estimate = self._residual_wind.update(measurement - predicted_positions[best_model], dt, timestamp_s)
+        if estimate["valid"]:
+            self.set_wind(estimate["wind_mps"], estimate["covariance_m2ps2"])
+        else:
+            self.set_wind((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
 
     def _propagate(self, model, mean, covariance, dt):
         transition = self._transition_matrix(model, mean, dt)
@@ -239,6 +286,10 @@ class Full3DIMMEstimator:
         return self._mixed_predictions_for(self._probabilities, self._means, self._covariances, dt)
 
     def _reinitialize_after_persistent_nis(self, measurement, timestamp_s, fused_nis):
+        if self.config.residual_wind_estimation:
+            # Persistent inconsistency invalidates the old residual track history.
+            self._residual_wind.reset()
+            self.set_wind((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
         if self.config.recovery_mode == "covariance_inflation":
             self._covariances *= self.config.recovery_covariance_scale
             self._covariances = np.stack([
@@ -246,14 +297,46 @@ class Full3DIMMEstimator:
             ])
             self._last_error = "persistent NIS inconsistency; bounded covariance inflation"
         else:
-            self._means = np.zeros((3, _STATE_SIZE), dtype=float)
-            self._means[:, :3] = measurement
-            self._covariances = np.repeat(
-                np.eye(_STATE_SIZE)[None, :, :] * self.config.recovery_variance, 3, axis=0
-            )
-            self._covariances[:, 9, 9] = 0.1
-            self._probabilities = np.array([0.7, 0.2, 0.1], dtype=float)
-            self._last_error = "persistent NIS inconsistency; bounded recovery reinitialization"
+            fused_mean, _ = self._fuse(self._probabilities, self._means, self._covariances)
+            reset_step_m = float(np.linalg.norm(measurement - fused_mean[:3]))
+            if reset_step_m > self.config.recovery_max_position_step_m:
+                self._covariances *= self.config.recovery_covariance_scale
+                self._covariances = np.stack([
+                    self._cap_covariance(covariance) for covariance in self._covariances
+                ])
+                self.recovery_position_gate_rejections += 1
+                self._last_error = "reset position gate rejected implausible measurement; covariance inflated"
+            else:
+                previous_means = self._means.copy()
+                previous_covariances = self._covariances.copy()
+                previous_probabilities = self._probabilities.copy()
+                self._means = np.zeros((3, _STATE_SIZE), dtype=float)
+                if self.config.recovery_kinematics_mode in {"preserve_velocity", "preserve_all"}:
+                    self._means[:, 3:6] = previous_means[:, 3:6]
+                    self._probabilities = previous_probabilities
+                else:
+                    self._probabilities = np.array([0.7, 0.2, 0.1], dtype=float)
+                if self.config.recovery_kinematics_mode == "preserve_all":
+                    self._means[:, 6:10] = previous_means[:, 6:10]
+                self._means[:, :3] = measurement
+                self._covariances = np.repeat(
+                    np.eye(_STATE_SIZE)[None, :, :] * self.config.recovery_variance, 3, axis=0
+                )
+                if self.config.recovery_covariance_mode == "position_only":
+                    for model in range(3):
+                        self._covariances[model, 3:, 3:] = previous_covariances[model, 3:, 3:]
+                        self._covariances[model, :3, 3:] = 0.0
+                        self._covariances[model, 3:, :3] = 0.0
+                else:
+                    self._covariances[:, 9, 9] = 0.1
+                if self.config.recovery_covariance_mode == "measurement_position":
+                    self._covariances[:, :3, :3] = (
+                        np.eye(3) * self.config.measurement_variance_m2
+                    )
+                self._covariances = np.stack([
+                    self._cap_covariance(covariance) for covariance in self._covariances
+                ])
+                self._last_error = "persistent NIS inconsistency; bounded recovery reinitialization"
         self._last_timestamp_s = float(timestamp_s)
         self._last_nis = float(fused_nis)
         self.recovery_reinitializations += 1
@@ -286,8 +369,12 @@ class Full3DIMMEstimator:
                 raise ValueError("dt must be finite and positive")
             if not math.isfinite(timestamp_s) or timestamp_s < 0.0:
                 raise ValueError("timestamp_s must be finite and non-negative")
-            if self._last_timestamp_s is not None and timestamp_s <= self._last_timestamp_s:
-                raise ValueError("measurement timestamps must strictly increase")
+            if self._last_timestamp_s is not None:
+                if timestamp_s <= self._last_timestamp_s:
+                    raise ValueError("measurement timestamps must strictly increase")
+                elapsed_s = timestamp_s - self._last_timestamp_s
+                if not math.isclose(dt, elapsed_s, rel_tol=1e-9, abs_tol=1e-9):
+                    raise ValueError("dt must match elapsed time since the estimator state timestamp")
             previous_model = int(np.argmax(self._probabilities))
             prior, means, covariances = self._mixed_predictions(dt)
             nis_values = np.empty(3)
@@ -331,6 +418,7 @@ class Full3DIMMEstimator:
             if not np.all(np.isfinite(weights)) or weights.sum() <= 0.0:
                 raise ValueError("model likelihood normalization failed")
             covariances = self._apply_innovation_floor(measurement, predicted_positions, covariances, nis_values)
+            self._update_residual_wind(measurement, predicted_positions, nis_values, dt, timestamp_s)
             self._means = means
             self._covariances = covariances
             self._probabilities = weights / weights.sum()
@@ -488,6 +576,11 @@ class Full3DIMMEstimator:
             age_s = max(0.0, float(timestamp_s) - self._last_timestamp_s)
             stale = age_s > self.config.stale_timeout_s
             fresh = not stale and self._last_error is None
+        residual_estimate = self._residual_wind.estimate(timestamp_s) if self.config.residual_wind_estimation else None
+        if self.config.residual_wind_estimation and (
+            stale or residual_estimate is None or not residual_estimate["valid"]
+        ):
+            self.set_wind((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
         return {
             "schema": "aegis.full-3d-imm-health.v1",
             "fresh": fresh,
@@ -500,12 +593,18 @@ class Full3DIMMEstimator:
             "rejected_samples": self.rejected_samples,
             "invalid_samples": self.invalid_samples,
             "recovery_reinitializations": self.recovery_reinitializations,
+            "recovery_position_gate_rejections": self.recovery_position_gate_rejections,
             "recovery_mode": self.config.recovery_mode,
+            "recovery_kinematics_mode": self.config.recovery_kinematics_mode,
+            "recovery_covariance_mode": self.config.recovery_covariance_mode,
             "innovation_variance_floor_enabled": self.config.innovation_variance_floor,
             "innovation_variance_floor_m2": (
                 None if not self._innovation_history else np.mean(np.asarray(self._innovation_history) ** 2, axis=0).tolist()
             ),
             "wind_mps": list(self.config.wind_mps),
+            "wind_covariance_m2ps2": list(self.config.wind_covariance_m2ps2),
+            "residual_wind_estimation": self.config.residual_wind_estimation,
+            "residual_wind_estimate": residual_estimate,
             "last_error": self._last_error,
             "hardware_actuation_authorized": False,
         }

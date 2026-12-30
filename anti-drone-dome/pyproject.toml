@@ -62,7 +62,8 @@ packages = [
     "prototypes.spacetime_astar",
     "prototypes.dem_evidence",
     "prototypes.estimator_utils",
-    "prototypes.conformal_residual",
+    "prototypes.conformal_residual", "prototypes.forecasting",
+    "prototypes.independent_sil",
 ]
 py-modules = ["main", "config", "scenarios", "run_sim"]
 
