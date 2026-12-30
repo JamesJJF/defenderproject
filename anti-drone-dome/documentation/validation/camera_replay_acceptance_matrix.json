@@ -1,0 +1,101 @@
+{
+  "schema": "aegis.camera-replay-acceptance-matrix.v1",
+  "status": "PROPOSED_GATES_NOT_A_QUALIFICATION_RESULT",
+  "acceptance_order": ["accuracy", "reaction_time", "time_to_intercept", "speed", "energy"],
+  "campaign": {
+    "scenario_ids": [
+      "baseline-direct",
+      "crosswind-crossing",
+      "degraded-track",
+      "agile-pop-up",
+      "remote-launch",
+      "spiral-noisy",
+      "terrain-mask-low",
+      "compound-edge"
+    ],
+    "screening_paired_runs_per_scenario": 30,
+    "final_paired_runs_per_scenario": 73,
+    "final_holdout_seed_block_required": true,
+    "scenario_or_seed_tuning_allowed": false,
+    "existing_mission_thresholds_may_be_relaxed": false,
+    "required_complete_episode_fraction": 1.0,
+    "required_finite_output_fraction": 1.0,
+    "required_explicit_drop_accounting_fraction": 1.0,
+    "required_residual_coverage": 0.95,
+    "required_action_saturation_max_fraction": 0.30,
+    "hardware_actuation_authorized": false
+  },
+  "common_entry_gates": [
+    "Exact source revision, dependency manifest, dataset hash, scenario definitions, and seed blocks are frozen.",
+    "Calibration/rectification/synchronization artifacts are versioned and their evidence.status is measured for production or design-placeholder for SIL-only review.",
+    "Calibration, validation, and final holdout seeds are disjoint; evaluation seeds are never used for tuning.",
+    "Ground truth is isolated to scoring and cannot enter perception, tracking, guidance, or acceptance inputs.",
+    "Frame timestamps are finite and monotonic, coordinate frames and units are versioned, and all drops/errors are explicit.",
+    "A complete baseline replay exists with per-frame detections, tracks, covariance, freshness, association IDs, timing, energy, and failure records.",
+    "Perception, validation, embedded, GNC, and independent V&V reviewers are assigned before the final campaign."
+  ],
+  "configurations": {
+    "single": {
+      "current_status": "HOST_IMPLEMENTATION_EXISTS_FORMAL_ACCEPTANCE_NOT_RUN",
+      "entry_gates": [
+        "Single-camera intrinsics, extrinsics, distortion model, capture clock, and camera-to-body transform are present.",
+        "Monocular range limitations and any depth evidence are explicit; no stereo or physical-ranging claim is inferred."
+      ],
+      "exit_gates": {
+        "accuracy": "Track position/velocity RMSE and GOSPA are no worse than the frozen single-camera baseline; residual coverage >= 95%; no false fresh tracks or hidden truth leakage.",
+        "reaction_time": "p95 capture-to-track latency is no worse than baseline, deadline misses <= 1%, and host/Orin timings are reported separately.",
+        "time_to_intercept": "Every existing scenario duration gate passes and no paired scenario regresses.",
+        "speed": "Commanded/achieved/closing speed remains within vehicle limits and action saturation <= 0.30 in every scenario.",
+        "energy": "Every existing scenario energy gate passes and candidate p95 energy is no worse than baseline."
+      }
+    },
+    "dual": {
+      "current_status": "STANDALONE_STEREO_PROTOTYPE_ONLY_FORMAL_ACCEPTANCE_NOT_RUN",
+      "entry_gates": [
+        "Measured dual-camera intrinsics, extrinsics, baseline, rectification, and synchronization evidence exist for production; otherwise result is SIL-only.",
+        "Rectified pairs, disparity/depth ground truth, confidence masks, and representative day/IR recordings are present."
+      ],
+      "exit_gates": {
+        "accuracy": "Valid depth fraction >= 95%; depth p95 absolute error <= max(0.05 * range_m, measured depth calibration p95); track position RMSE improves >= 10% over single with paired 95% CI entirely below zero; residual coverage >= 95%.",
+        "reaction_time": "p95 end-to-end latency <= 1.25 * single, deadline misses <= 1%, and maximum latency fits the source frame deadline.",
+        "time_to_intercept": "p95 time to intercept is no worse than single and every existing scenario duration gate passes.",
+        "speed": "Vehicle envelope and action saturation <= 0.30 are preserved in every scenario.",
+        "energy": "p95 energy <= 1.05 * single and every existing scenario energy gate passes; compute power is reported separately and never inferred from SIL energy."
+      }
+    },
+    "triple": {
+      "current_status": "NOT_IMPLEMENTED_NOT_RUN",
+      "entry_gates": [
+        "Measured triple-camera calibration, synchronization, extrinsic geometry, overlap map, and cross-camera association contract exist.",
+        "Dual-camera acceptance is complete and triple-camera evidence can attribute the incremental benefit over dual."
+      ],
+      "exit_gates": {
+        "accuracy": "Track position RMSE improves >= 5% over dual with paired 95% CI entirely below zero; residual coverage >= 95%; duplicate-association frames <= 0.1%.",
+        "reaction_time": "p95 end-to-end latency <= 1.20 * dual, deadline misses <= 1%, and maximum latency fits the source frame deadline.",
+        "time_to_intercept": "p95 time to intercept is no worse than dual and every existing scenario duration gate passes.",
+        "speed": "Vehicle envelope and action saturation <= 0.30 are preserved in every scenario.",
+        "energy": "p95 energy <= 1.05 * dual and every existing scenario energy gate passes; compute power is measured separately."
+      }
+    },
+    "quad_square": {
+      "current_status": "NOT_IMPLEMENTED_NOT_RUN",
+      "entry_gates": [
+        "Measured four-camera square geometry, per-camera intrinsics/extrinsics, synchronization, calibration targets, and 360-degree overlap coverage map exist.",
+        "Triple-camera acceptance is complete and the square configuration has a documented association and fusion contract."
+      ],
+      "exit_gates": {
+        "accuracy": "At least 95% of azimuth sectors meet the validated coverage requirement; track position RMSE improves >= 5% over triple with paired 95% CI entirely below zero; residual coverage >= 95%; duplicate-association frames <= 0.1%.",
+        "reaction_time": "p95 end-to-end latency <= 1.20 * triple, deadline misses <= 1%, and maximum latency fits the source frame deadline.",
+        "time_to_intercept": "p95 time to intercept is no worse than triple and every existing scenario duration gate passes.",
+        "speed": "Vehicle envelope and action saturation <= 0.30 are preserved in every scenario.",
+        "energy": "p95 energy <= 1.05 * triple and every existing scenario energy gate passes; compute power is measured separately."
+      }
+    }
+  },
+  "decision_rules": {
+    "pass": "Every required accuracy gate passes before reaction time is evaluated; reaction time, time to intercept, speed, and energy then pass in that order with no higher-tier regression.",
+    "hold": "Any required evidence is missing, calibration is unmeasured for the intended tier, confidence intervals straddle the required effect, or the final holdout is incomplete.",
+    "fail": "Any hard gate fails, thresholds are relaxed, truth leaks into candidate inputs, results are incomplete, or a higher-tier regression is used to justify a lower-tier gain.",
+    "production_boundary": "Camera replay PASS is only one evidence component and does not itself establish production, flight readiness, qualification, or certification."
+  }
+}
