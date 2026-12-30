@@ -109,18 +109,24 @@ def run_mission_episode(
             last_timestamp = timestamp
         elif timestamp > last_timestamp:
             started = time.perf_counter_ns()
-            estimator.update(position, timestamp - last_timestamp, timestamp)
+            state_timestamp = estimator.last_update_timestamp_s
+            update_dt = timestamp - (state_timestamp if state_timestamp is not None else last_timestamp)
+            estimator.update(position, update_dt, timestamp)
             timings["full_3d_imm"].append((time.perf_counter_ns() - started) / 1000.0)
             last_timestamp = timestamp
         current_time = env.steps * env.dt
-        residual_estimate = estimator._residual_wind.estimate(current_time)
-        residual_wind_valid.append(bool(residual_estimate["valid"]))
-        if residual_estimate["valid"]:
+        residual_estimate = (
+            estimator._residual_wind.estimate(current_time)
+            if estimator.config.residual_wind_estimation else None
+        )
+        residual_wind_valid.append(bool(residual_estimate and residual_estimate["valid"]))
+        if residual_estimate and residual_estimate["valid"]:
             # Scenario wind is scoring-only and is never passed to the estimator.
             residual_wind_errors.append(float(np.linalg.norm(
                 np.asarray(residual_estimate["wind_mps"], dtype=float) - env.wind
             )))
-        age = current_time - last_timestamp
+        state_timestamp = estimator.last_update_timestamp_s
+        age = current_time - (state_timestamp if state_timestamp is not None else last_timestamp)
         full_state = estimator.predict(age) if age > 1e-9 else estimator.estimate()
         started = time.perf_counter_ns()
         baseline_state = env._track_estimator.state(current_time)
@@ -155,7 +161,10 @@ def run_mission_episode(
             "psd_failures": 0,
         }
         if name == "full_3d_imm":
-            residual_estimate = estimator._residual_wind.estimate(env.steps * env.dt)
+            residual_estimate = (
+                estimator._residual_wind.estimate(env.steps * env.dt)
+                if estimator.config.residual_wind_estimation else None
+            )
             extra["recovery_position_gate_rejections"] = estimator.recovery_position_gate_rejections
             extra["residual_wind_estimation_enabled"] = estimator.config.residual_wind_estimation
             extra["residual_wind_estimate"] = residual_estimate

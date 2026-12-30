@@ -8,6 +8,12 @@ import pytest
 from prototypes.imm_estimator.estimator_3d import Full3DIMMEstimator, FullIMMConfig
 
 
+def update_at(estimator, measurement, timestamp_s):
+    previous = estimator.last_update_timestamp_s
+    dt = 0.05 if previous is None else timestamp_s - previous
+    return estimator.update(measurement, dt, timestamp_s)
+
+
 def test_full_interaction_mixes_states_and_covariances():
     estimator = Full3DIMMEstimator()
     estimator._probabilities = np.array([0.5, 0.3, 0.2])
@@ -105,11 +111,11 @@ def test_duplicate_and_out_of_order_timestamps_do_not_mutate_estimate():
 
 def test_nis_outlier_is_rejected_and_valid_measurement_recovers():
     estimator = Full3DIMMEstimator()
-    estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
-    rejected = estimator.update([1e6, 0.0, 0.0], 0.05, 0.10)
+    update_at(estimator, [0.0, 0.0, 0.0], 0.05)
+    rejected = update_at(estimator, [1e6, 0.0, 0.0], 0.10)
     assert rejected["rejected_samples"] == 1
     assert rejected["fresh"] is False
-    accepted = estimator.update([0.1, 0.0, 0.0], 0.05, 0.15)
+    accepted = update_at(estimator, [0.1, 0.0, 0.0], 0.15)
     assert accepted["accepted_samples"] == 2
     assert accepted["fresh"] is True
 
@@ -118,7 +124,7 @@ def test_stale_health_and_recovery():
     estimator = Full3DIMMEstimator(FullIMMConfig(stale_timeout_s=0.2))
     estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
     assert estimator.health(0.3)["stale"] is True
-    recovered = estimator.update([0.1, 0.0, 0.0], 0.05, 0.35)
+    recovered = update_at(estimator, [0.1, 0.0, 0.0], 0.35)
     assert recovered["fresh"] is True
     assert recovered["stale"] is False
 
@@ -161,11 +167,11 @@ def test_persistent_nis_inconsistency_reinitializes_bounded_and_recovers():
     estimator = Full3DIMMEstimator(FullIMMConfig(recovery_mode="reset"))
     estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
     for index in range(3):
-        health = estimator.update([10.0, 0.0, 0.0], 0.05, 0.10 + index * 0.05)
+        health = update_at(estimator, [10.0, 0.0, 0.0], 0.10 + index * 0.05)
     assert health["recovery_reinitializations"] == 1
     assert np.all(np.isfinite(estimator.estimate()["position_m"]))
     np.linalg.cholesky(np.asarray(estimator.estimate()["covariance"]))
-    recovered = estimator.update([10.1, 0.0, 0.0], 0.05, 0.30)
+    recovered = update_at(estimator, [10.1, 0.0, 0.0], 0.30)
     assert recovered["fresh"] is True
     assert estimator.estimate()["position_m"][0] > 1.0
 
@@ -175,7 +181,7 @@ def test_covariance_inflation_preserves_mean_and_is_bounded():
     estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
     before = estimator.estimate()
     for index in range(12):
-        estimator.update([1e6, 0.0, 0.0], 0.05, 0.10 + index * 0.05)
+        update_at(estimator, [1e6, 0.0, 0.0], 0.10 + index * 0.05)
     after = estimator.estimate()
     assert after["position_m"] == before["position_m"]
     covariance = np.asarray(after["covariance"])
@@ -241,10 +247,10 @@ def test_reset_position_gate_preserves_valid_state_and_allows_recovery():
     estimator = Full3DIMMEstimator()
     estimator.update([0.0, 0.0, 0.0], 0.05, 0.05)
     for index in range(3):
-        estimator.update([1e6, 0.0, 0.0], 0.05, 0.10 + index * 0.05)
+        update_at(estimator, [1e6, 0.0, 0.0], 0.10 + index * 0.05)
     assert estimator.recovery_position_gate_rejections == 1
     assert estimator.estimate()["position_m"][0] == pytest.approx(0.0, abs=1e-9)
-    recovered = estimator.update([0.1, 0.0, 0.0], 0.05, 0.30)
+    recovered = update_at(estimator, [0.1, 0.0, 0.0], 0.30)
     assert recovered["fresh"] is True
 
 
@@ -305,7 +311,7 @@ def test_persistent_nis_recovery_clears_residual_wind_track_history():
         estimator.update([0.0, 0.0, 0.0], 0.05, index * 0.05)
     assert estimator.health(0.15)["residual_wind_estimate"]["valid"] is True
     for index in range(3):
-        health = estimator.update([10.0, 0.0, 0.0], 0.05, 0.20 + index * 0.05)
+        health = update_at(estimator, [10.0, 0.0, 0.0], 0.20 + index * 0.05)
     assert health["recovery_reinitializations"] == 1
     assert health["residual_wind_estimate"]["valid"] is False
     assert health["residual_wind_estimate"]["reason"] == "insufficient residual history"
@@ -333,6 +339,38 @@ def test_invalid_wind_inputs_fail_closed_and_defaults_remain_unchanged():
         assert estimator.config == before
     with pytest.raises(ValueError):
         FullIMMConfig(wind_covariance_m2ps2=(0.0, -1.0, 0.0))
+
+
+def test_rejected_measurement_requires_next_dt_from_actual_state_timestamp():
+    estimator = Full3DIMMEstimator()
+    update_at(estimator, [0.0, 0.0, 0.0], 0.05)
+    update_at(estimator, [1e6, 0.0, 0.0], 0.10)
+    before = estimator.estimate()
+    invalid = estimator.update([0.1, 0.0, 0.0], 0.05, 0.15)
+    assert invalid["invalid_samples"] == 1
+    assert "dt must match elapsed time" in invalid["last_error"]
+    assert estimator.estimate() == before
+    recovered = update_at(estimator, [0.1, 0.0, 0.0], 0.15)
+    assert recovered["fresh"] is True
+    assert estimator.last_update_timestamp_s == pytest.approx(0.15)
+
+
+def test_reset_gate_uses_fused_position_not_one_model_position():
+    estimator = Full3DIMMEstimator()
+    estimator._means[0, :3] = [1000.0, 0.0, 0.0]
+    estimator._means[1, :3] = [10.0, 0.0, 0.0]
+    estimator._means[2, :3] = [10.0, 0.0, 0.0]
+    estimator._probabilities = np.array([0.0, 1.0, 0.0])
+    estimator._reinitialize_after_persistent_nis(np.array([10.0, 0.0, 0.0]), 0.1, 99.0)
+    assert estimator.recovery_position_gate_rejections == 0
+    assert estimator.estimate()["position_m"] == pytest.approx([10.0, 0.0, 0.0])
+
+
+def test_identical_wind_update_avoids_config_replacement():
+    estimator = Full3DIMMEstimator()
+    before = estimator.config
+    estimator.set_wind((0.0, 0.0, 0.0), (0.0, 0.0, 0.0))
+    assert estimator.config is before
 
 
 def test_invalid_configuration_and_prediction_inputs():

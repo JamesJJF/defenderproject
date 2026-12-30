@@ -90,6 +90,8 @@ def run_episode(model, seed, *, steps=240, dt=0.05, noise_std=0.3):
             started = time.perf_counter_ns()
             previous_timestamp = last_timestamps[name]
             elapsed = dt if previous_timestamp is None else timestamp - previous_timestamp
+            if name == "full_3d_imm" and estimator.last_update_timestamp_s is not None:
+                elapsed = timestamp - estimator.last_update_timestamp_s
             if not dropout:
                 if name == "full_3d_imm":
                     estimator.update(measurement, elapsed, timestamp)
@@ -97,7 +99,10 @@ def run_episode(model, seed, *, steps=240, dt=0.05, noise_std=0.3):
                     estimator.update(measurement, timestamp)
                 last_timestamps[name] = timestamp
             if name == "full_3d_imm" and dropout:
-                state = estimator.predict(timestamp - last_timestamps[name])
+                state_timestamp = estimator.last_update_timestamp_s
+                state = estimator.predict(timestamp - (
+                    state_timestamp if state_timestamp is not None else last_timestamps[name]
+                ))
             else:
                 state = estimator.estimate() if name == "full_3d_imm" else estimator.state(timestamp)
             timings[name].append((time.perf_counter_ns() - started) / 1000.0)

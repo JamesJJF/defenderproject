@@ -3,6 +3,13 @@
 **Status:** experimental follow-up; not production or flight qualified
 **Base:** `38a2c05d322a915485476343d2389e48eb472f43`
 
+> **Quality-update note:** post-review testing found that replay drivers advanced
+> their external measurement clock after rejected updates while the IMM state
+> remained at its earlier timestamp. The campaign below is retained as the
+> original pre-fix evidence, not as the corrected baseline. See
+> `recovery-trace-review.md` for the timestamp-contract fix, bounded recovery
+> traces, and the corrected hybrid A/B measurements.
+
 ## Scope and controls
 
 This follow-up investigates baseline-direct position recovery and tests whether an

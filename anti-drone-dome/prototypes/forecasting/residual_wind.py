@@ -57,27 +57,50 @@ class ResidualWindEstimator:
         self._last_estimate = None
 
     def update(self, residual, dt_s, timestamp_s):
-        residual = np.asarray(residual, dtype=float)
+        try:
+            residual = np.asarray(residual, dtype=float)
+            dt_s = float(dt_s)
+            timestamp_s = float(timestamp_s)
+        except (TypeError, ValueError, OverflowError):
+            self.reset()
+            return self._zero("invalid residual, dt, or timestamp")
         if residual.shape != (3,) or not np.all(np.isfinite(residual)) or not math.isfinite(dt_s) or dt_s <= 0.0 or not math.isfinite(timestamp_s) or timestamp_s < 0.0:
             self.reset()
             return self._zero("invalid residual, dt, or timestamp")
-        if self._last_timestamp_s is not None and timestamp_s <= self._last_timestamp_s:
-            self.reset()
-            return self._zero("timestamps must strictly increase")
+        if self._last_timestamp_s is not None:
+            if timestamp_s <= self._last_timestamp_s:
+                self.reset()
+                return self._zero("timestamps must strictly increase")
+            elapsed_s = timestamp_s - self._last_timestamp_s
+            if not math.isclose(dt_s, elapsed_s, rel_tol=1e-9, abs_tol=1e-9):
+                self.reset()
+                return self._zero("dt does not match elapsed residual history time")
         self._residuals.append(residual / dt_s)
-        self._last_timestamp_s = float(timestamp_s)
+        self._last_timestamp_s = timestamp_s
+        self._last_estimate = None
         self._last_estimate = self.estimate(timestamp_s)
         return self._last_estimate
 
     def estimate(self, timestamp_s):
+        try:
+            timestamp_s = float(timestamp_s)
+        except (TypeError, ValueError, OverflowError):
+            return self._zero("invalid estimate timestamp")
         if self._last_timestamp_s is None:
             return self._zero("insufficient residual history")
         if not math.isfinite(timestamp_s):
-            return self._zero("timestamp precedes latest residual")
+            return self._zero("invalid estimate timestamp")
         if timestamp_s < self._last_timestamp_s and not math.isclose(
             timestamp_s, self._last_timestamp_s, rel_tol=0.0, abs_tol=1e-12
         ):
             return self._zero("timestamp precedes latest residual")
+        if self._last_estimate is not None and math.isclose(
+            timestamp_s, self._last_timestamp_s, rel_tol=0.0, abs_tol=1e-12
+        ):
+            cached = dict(self._last_estimate)
+            if "mad_mps" in cached:
+                cached["mad_mps"] = list(cached["mad_mps"])
+            return cached
         age = max(0.0, timestamp_s - self._last_timestamp_s)
         if age > self.config.stale_timeout_s:
             return self._zero("residual wind estimate is stale")

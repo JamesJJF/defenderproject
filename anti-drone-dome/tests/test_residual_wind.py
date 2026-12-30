@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -130,6 +131,41 @@ def test_aggregation_excludes_invalid_wind_estimates_from_error():
     no_valid = aggregate_runs([run(0, None), run(0, None)])["full_3d_imm"]
     assert no_valid["residual_wind_error_samples"] == 0
     assert no_valid["residual_wind_error_rmse_mps"] is None
+
+
+def test_dt_must_match_elapsed_residual_history_time():
+    estimator = ResidualWindEstimator(ResidualWindConfig(window=3, min_samples=2))
+    estimator.update([0.1, 0.0, 0.0], 0.1, 0.1)
+    result = estimator.update([0.1, 0.0, 0.0], 0.05, 0.2)
+    assert result["valid"] is False
+    assert result["reason"] == "dt does not match elapsed residual history time"
+    assert len(estimator._residuals) == 0
+
+
+def test_invalid_timestamp_types_fail_closed_and_cached_estimate_is_copied():
+    estimator = ResidualWindEstimator(ResidualWindConfig(window=3, min_samples=2))
+    estimator.update([0.1, 0.0, 0.0], 0.1, 0.1)
+    estimator.update([0.1, 0.0, 0.0], 0.1, 0.2)
+    first = estimator.estimate(0.2)
+    assert first["valid"] is True
+    first["mad_mps"][0] = 999.0
+    second = estimator.estimate(0.2)
+    assert second["mad_mps"][0] == pytest.approx(0.0)
+    assert estimator.estimate("invalid")["reason"] == "invalid estimate timestamp"
+    invalid = estimator.update([0.1, 0.0, 0.0], "invalid", 0.3)
+    assert invalid["valid"] is False
+    assert invalid["reason"] == "invalid residual, dt, or timestamp"
+
+
+def test_same_timestamp_estimate_uses_cache_instead_of_recomputing_median():
+    estimator = ResidualWindEstimator(ResidualWindConfig(window=3, min_samples=2))
+    estimator.update([0.1, 0.0, 0.0], 0.1, 0.1)
+    estimator.update([0.1, 0.0, 0.0], 0.1, 0.2)
+    with patch("numpy.median", side_effect=AssertionError("unexpected recomputation")):
+        cached = estimator.estimate(0.2)
+        assert cached["valid"] is True
+        with pytest.raises(AssertionError, match="unexpected recomputation"):
+            estimator.estimate(0.21)
 
 
 def test_invalid_configuration_is_rejected():

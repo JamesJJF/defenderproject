@@ -114,6 +114,11 @@ class Full3DIMMEstimator:
         self._innovation_history = deque(maxlen=self.config.innovation_window)
         self._residual_wind = ResidualWindEstimator(self.config.residual_wind_config)
 
+    @property
+    def last_update_timestamp_s(self):
+        """Timestamp of the state actually advanced by the estimator."""
+        return self._last_timestamp_s
+
     @staticmethod
     def _symmetrize(covariance):
         return (covariance + covariance.T) / 2.0
@@ -204,7 +209,13 @@ class Full3DIMMEstimator:
         covariance = np.asarray(covariance_m2ps2, dtype=float)
         if wind.shape != (3,) or covariance.shape != (3,) or not np.all(np.isfinite(wind)) or not np.all(np.isfinite(covariance)) or np.any(covariance < 0.0):
             raise ValueError("wind and covariance must contain three finite values; covariance must be non-negative")
-        self.config = replace(self.config, wind_mps=tuple(float(value) for value in wind), wind_covariance_m2ps2=tuple(float(value) for value in covariance))
+        wind_values = tuple(float(value) for value in wind)
+        covariance_values = tuple(float(value) for value in covariance)
+        if wind_values == self.config.wind_mps and covariance_values == self.config.wind_covariance_m2ps2:
+            return
+        self.config = replace(
+            self.config, wind_mps=wind_values, wind_covariance_m2ps2=covariance_values
+        )
 
     def _update_residual_wind(self, measurement, predicted_positions, nis_values, dt, timestamp_s):
         if not self.config.residual_wind_estimation:
@@ -279,22 +290,25 @@ class Full3DIMMEstimator:
                 self._cap_covariance(covariance) for covariance in self._covariances
             ])
             self._last_error = "persistent NIS inconsistency; bounded covariance inflation"
-        elif np.linalg.norm(measurement - self._means[0, :3]) > self.config.recovery_max_position_step_m:
-            self._covariances *= self.config.recovery_covariance_scale
-            self._covariances = np.stack([
-                self._cap_covariance(covariance) for covariance in self._covariances
-            ])
-            self.recovery_position_gate_rejections += 1
-            self._last_error = "reset position gate rejected implausible measurement; covariance inflated"
         else:
-            self._means = np.zeros((3, _STATE_SIZE), dtype=float)
-            self._means[:, :3] = measurement
-            self._covariances = np.repeat(
-                np.eye(_STATE_SIZE)[None, :, :] * self.config.recovery_variance, 3, axis=0
-            )
-            self._covariances[:, 9, 9] = 0.1
-            self._probabilities = np.array([0.7, 0.2, 0.1], dtype=float)
-            self._last_error = "persistent NIS inconsistency; bounded recovery reinitialization"
+            fused_mean, _ = self._fuse(self._probabilities, self._means, self._covariances)
+            reset_step_m = float(np.linalg.norm(measurement - fused_mean[:3]))
+            if reset_step_m > self.config.recovery_max_position_step_m:
+                self._covariances *= self.config.recovery_covariance_scale
+                self._covariances = np.stack([
+                    self._cap_covariance(covariance) for covariance in self._covariances
+                ])
+                self.recovery_position_gate_rejections += 1
+                self._last_error = "reset position gate rejected implausible measurement; covariance inflated"
+            else:
+                self._means = np.zeros((3, _STATE_SIZE), dtype=float)
+                self._means[:, :3] = measurement
+                self._covariances = np.repeat(
+                    np.eye(_STATE_SIZE)[None, :, :] * self.config.recovery_variance, 3, axis=0
+                )
+                self._covariances[:, 9, 9] = 0.1
+                self._probabilities = np.array([0.7, 0.2, 0.1], dtype=float)
+                self._last_error = "persistent NIS inconsistency; bounded recovery reinitialization"
         self._last_timestamp_s = float(timestamp_s)
         self._last_nis = float(fused_nis)
         self.recovery_reinitializations += 1
@@ -327,8 +341,12 @@ class Full3DIMMEstimator:
                 raise ValueError("dt must be finite and positive")
             if not math.isfinite(timestamp_s) or timestamp_s < 0.0:
                 raise ValueError("timestamp_s must be finite and non-negative")
-            if self._last_timestamp_s is not None and timestamp_s <= self._last_timestamp_s:
-                raise ValueError("measurement timestamps must strictly increase")
+            if self._last_timestamp_s is not None:
+                if timestamp_s <= self._last_timestamp_s:
+                    raise ValueError("measurement timestamps must strictly increase")
+                elapsed_s = timestamp_s - self._last_timestamp_s
+                if not math.isclose(dt, elapsed_s, rel_tol=1e-9, abs_tol=1e-9):
+                    raise ValueError("dt must match elapsed time since the estimator state timestamp")
             previous_model = int(np.argmax(self._probabilities))
             prior, means, covariances = self._mixed_predictions(dt)
             nis_values = np.empty(3)
