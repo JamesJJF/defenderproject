@@ -144,7 +144,38 @@ Required fault matrix when a bench is authorized separately:
 No fault-injection run is authorized by this document. Each requires its own
 operator-approved bench configuration and restoration record.
 
-## 6. Evidence disposition
+## 6. PX4 v1.18 evidence contract
+
+Pin `v1.18.0` and matching `px4_msgs`; do not apply `main` changes implicitly.
+The transport manifest now carries pending-by-default evidence blocks for:
+
+- spec-compliant MAVLink signing, disarmed key changes, unsigned allowlists,
+  traffic-receiver exceptions, and no encryption claim;
+- SPDX 2.3 firmware SBOM and SHA-256;
+- `EKF2_SENS_EN`, `ESTIMATOR_SENSOR_FUSION_STATUS` masks, per-receiver GPS
+  delays, auxiliary source IDs, and `PPS_CAP_GPS_ID`;
+- invalid attitude/non-finite-thrust rejection, invalid-setpoint Offboard
+  suppression, NaN-thrust motor-stop behavior, UDP send timeout, and new-port
+  rediscovery after 3 s;
+- `MAV_CMD_REQUEST_MESSAGE`, rejection of unused command parameters, and the
+  `pwm_out_sim` HITL module;
+- `px4bench` with explicit firmware hash and named timeout failures. Unexpected
+  `SKIP` is missing coverage, not a pass.
+
+Validate with:
+
+```bash
+python -c "from validation.px4_transport import load_transport_manifest; result = load_transport_manifest('hardware_profiles/blue_rev3_transport.json'); print(result)"
+```
+
+The pending summary has `v18_pending_sections=6` and
+`v18_measured_sections=0`. A measured section requires its artifact, masks,
+fault observations, or PASS report. Any pending, failed, or unverifiable item
+produces **HITL-BLOCKED**, not acceptance. A future `main` compatibility plan
+must use `MISSION_ITEM_INT` and account for jMAVSim removal; those requirements
+are not imposed on the stable v1.18 target.
+
+## 7. Evidence disposition
 
 Current dispositions from the stacked prototype:
 

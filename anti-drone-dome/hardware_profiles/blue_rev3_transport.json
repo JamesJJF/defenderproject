@@ -18,6 +18,66 @@
     "uxrce_dds_ptcfg": "localhost",
     "ros_discovery": "LOCALHOST"
   },
+  "px4_v18": {
+    "board_revision": "UNVERIFIED",
+    "signing": {
+      "spec_compliant": true,
+      "key_provisioning_status": "pending",
+      "key_change_requires_disarm": true,
+      "setup_signing_never_forwarded": true,
+      "all_links_require_signed_messages": true,
+      "encryption_enabled": false,
+      "unsigned_allowlist": ["HEARTBEAT", "RADIO_STATUS"],
+      "traffic_unsigned_allowlist": ["ADSB_VEHICLE", "COLLISION"],
+      "evidence_status": "pending"
+    },
+    "sbom": {
+      "format": "SPDX 2.3",
+      "required": true,
+      "artifact": null,
+      "sha256": null,
+      "evidence_status": "pending"
+    },
+    "estimator": {
+      "source_parameter": "EKF2_SENS_EN",
+      "removed_legacy_parameter": "EKF2_EN_BOOT",
+      "fusion_status_topic": "ESTIMATOR_SENSOR_FUSION_STATUS",
+      "runtime_change_requires_operator": true,
+      "per_receiver_delay_parameters": ["SENS_GPS0_DELAY", "SENS_GPS1_DELAY"],
+      "removed_legacy_delay_parameter": "EKF2_GPS_DELAY",
+      "auxiliary_source_id_parameters": ["EKF2_AGP0_ID", "EKF2_AGP1_ID", "EKF2_AGP2_ID", "EKF2_AGP3_ID"],
+      "pps_receiver_parameter": "PPS_CAP_GPS_ID",
+      "fusion_status": null,
+      "evidence_status": "pending"
+    },
+    "continuity": {
+      "invalid_attitude_setpoint_dropped": true,
+      "nonfinite_thrust_dropped": true,
+      "invalid_setpoint_not_offboard_signal": true,
+      "nan_thrust_motor_stop": true,
+      "udp_send_timeout_required": true,
+      "new_source_port_rediscovery_seconds": 3.0,
+      "deprecated_request_commands_replaced_by": "MAV_CMD_REQUEST_MESSAGE",
+      "unused_command_parameters_rejected": true,
+      "observed_faults": null,
+      "evidence_status": "pending"
+    },
+    "bench": {
+      "tool": "px4bench",
+      "firmware_hash_required": true,
+      "timeout_failure_named": true,
+      "skip_is_not_pass": true,
+      "arming_enabled": false,
+      "allow_armed_sih": false,
+      "report": null,
+      "evidence_status": "pending"
+    },
+    "hitl": {
+      "pwm_out_sim_required": true,
+      "sensor_calibration_disabled": true,
+      "evidence_status": "pending"
+    }
+  },
   "topics": [
     {
       "name": "/fmu/out/vehicle_odometry",
