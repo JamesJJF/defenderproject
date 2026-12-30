@@ -215,5 +215,5 @@ class RenderedCameraSensor:
             2.0 * depth - 1.0,
             1.0,
         ])
-        world = np.linalg.inv(projection_matrix @ view_matrix) @ clip
+        world = np.linalg.solve(projection_matrix @ view_matrix, clip)
         return world[:3] / world[3]
