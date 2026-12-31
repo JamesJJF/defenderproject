@@ -30,7 +30,7 @@
     "jetpack": "7.2.x",
     "l4t": "R39.2",
     "cuda": "13.2.x",
-    "tensorrt": "11.4.1",
+    "tensorrt": "10.16.2",
     "evidence": {
       "status": "design-placeholder",
       "source": "Target configuration only; power mode, clocks, thermals, and CUDA path are unmeasured"
