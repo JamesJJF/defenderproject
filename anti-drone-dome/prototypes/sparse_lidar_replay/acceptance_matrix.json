@@ -1,0 +1,85 @@
+{
+  "schema": "aegis.sparse-lidar-replay-acceptance.v1",
+  "status": "proposed_offline_acceptance_protocol",
+  "external_tracker_superiority": "UNVERIFIED_NO_EXTERNAL_ARTIFACTS_OR_RESULTS_USED",
+  "provenance": {
+    "implementation": "independent_numpy_algorithms_only",
+    "external_tracker_code_or_weights": false,
+    "external_tracker_outputs": false,
+    "production_runtime_coupling": false,
+    "ground_truth_use": "scoring_only"
+  },
+  "common_entry_gates": [
+    "Freeze source revision, dependency lock, configuration, dataset hashes, scenario definitions, and disjoint calibration/validation/holdout splits.",
+    "Record coordinate frames, units, camera/LiDAR/IMU extrinsics, time synchronization, calibration status, and every dropped or rejected input.",
+    "Run a frozen baseline and candidate on identical inputs with ground truth isolated to scoring.",
+    "Cap frames, queries, support points, search candidates, replay samples, memory, and runtime before execution.",
+    "Require 100% finite output accounting and explicit failure reasons; missing evidence is HOLD, never PASS.",
+    "Assign perception, validation, embedded, and independent V&V reviewers before recorded acceptance."
+  ],
+  "synthetic_exit_gates": {
+    "sparse_tracking": [
+      {"metric": "visible_fraction", "operator": ">=", "threshold": 0.95},
+      {"metric": "position_rmse_px", "operator": "<=", "threshold": 0.75},
+      {"metric": "position_p95_px", "operator": "<=", "threshold": 1.0},
+      {"metric": "motion_accuracy", "operator": ">=", "threshold": 0.95},
+      {"metric": "average_jaccard", "operator": ">=", "threshold": 0.95},
+      {"metric": "average_pts_within_thresh", "operator": ">=", "threshold": 0.95},
+      {"metric": "occlusion_accuracy", "operator": ">=", "threshold": 0.95},
+      {"metric": "nonfinite_output_count", "operator": "<=", "threshold": 0}
+    ],
+    "lidar_replay": [
+      {"metric": "position_rmse_m", "operator": "<=", "threshold": 0.05},
+      {"metric": "position_p95_m", "operator": "<=", "threshold": 0.1},
+      {"metric": "gap_fraction", "operator": "<=", "threshold": 0.0},
+      {"metric": "jump_fraction", "operator": "<=", "threshold": 0.0},
+      {"metric": "aligned_sample_fraction", "operator": ">=", "threshold": 1.0},
+      {"metric": "nonfinite_output_count", "operator": "<=", "threshold": 0}
+    ]
+  },
+  "recorded_campaign_gates": {
+    "protocol": {
+      "screening_runs_per_scenario": 30,
+      "fresh_holdout_runs_per_scenario": 73,
+      "paired_confidence_interval": 0.95,
+      "seed_reuse_for_tuning": "prohibited",
+      "higher_tier_regression_waiver": "prohibited"
+    },
+    "sparse_tracking": {
+      "scenarios": [
+        "static_camera_static_points",
+        "moving_camera_static_points",
+        "static_camera_moving_points",
+        "moving_camera_moving_points",
+        "occlusion_and_reappearance",
+        "low_texture_and_repetition",
+        "dropout_nan_inf_and_boundary"
+      ],
+      "accuracy": "Trackable-query coverage >=0.95; false-visible fraction on occluded queries <=0.01; position RMSE improves >=10% over the frozen baseline with paired 95% CI entirely below zero; motion balanced accuracy >=0.90. Report AJ, OA, and average position accuracy using TAP-Vid queried-first evaluation at 256x256 with identical queries and per-video macro averaging.",
+      "reaction_time": "Candidate p95 latency <=1.25x baseline; deadline misses <=1%; p99 and max latency and peak RSS remain within the frozen target budget.",
+      "integrity": "Nonfinite outputs=0; cap exceedances=0; query/support counts and all rejection reasons are recorded; no truth reaches tracking."
+    },
+    "lidar_replay": {
+      "scenarios": [
+        "nominal",
+        "timestamp_gaps_and_reordering",
+        "pose_jumps",
+        "geometric_degeneracy",
+        "motion_distortion_and_deskew",
+        "frame_extrinsic_and_clock_faults",
+        "dropout_nan_inf_and_boundary"
+      ],
+      "accuracy": "APE RMSE improves >=5% over the frozen baseline with paired 95% CI entirely below zero; APE p95 and final error are no worse than baseline.",
+      "fault_detection": "Injected gap/jump detection recall >=0.99 and false-alarm fraction <=0.01; every unaligned, dropped, or rejected sample is counted.",
+      "reaction_time": "Processing RTF p95 <=1.0; deadline misses <=1%; peak RSS <=8192 MiB on the 16 GiB target profile, with clocks, power mode, thermal state, and load recorded.",
+      "integrity": "Nonfinite outputs=0; timestamp order and exact-index association are enforced; map, deskew, rotation, and calibration claims require separate evidence."
+    }
+  },
+  "promotion_order": [
+    "accuracy_and_track_validity",
+    "reaction_time_and_deadline_evidence",
+    "downstream_shadow_replay",
+    "orin_measurements",
+    "independent_hitl_and_flight_evidence"
+  ]
+}
