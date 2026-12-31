@@ -115,6 +115,136 @@ def _validate_measurement(topic, label):
     return status
 
 
+def _v18_status(mapping, label):
+    status = _text(mapping, "evidence_status", label)
+    if status not in {"pending", "measured"}:
+        raise ValueError(f"{label}.evidence_status must be pending or measured")
+    return status
+
+
+def _string_list(mapping, key, label, required):
+    values = mapping.get(key)
+    if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
+        raise ValueError(f"{label}.{key} must be a list of strings")
+    missing = set(required) - set(values)
+    if missing:
+        raise ValueError(f"{label}.{key} is missing required values: {sorted(missing)}")
+    return values
+
+
+def _sha256_text(mapping, key, label):
+    value = _text(mapping, key, label)
+    if len(value) != 64 or any(character not in "0123456789abcdef" for character in value):
+        raise ValueError(f"{label}.{key} must be an exact SHA-256")
+    return value
+
+
+def _validate_v18_signing(document):
+    signing = _mapping(document.get("signing"), "px4_v18.signing")
+    for key in ("spec_compliant", "key_change_requires_disarm", "setup_signing_never_forwarded", "all_links_require_signed_messages"):
+        if signing.get(key) is not True:
+            raise ValueError(f"px4_v18.signing.{key} must be true")
+    if signing.get("encryption_enabled") is not False:
+        raise ValueError("px4_v18.signing.encryption_enabled must be false")
+    _text(signing, "key_provisioning_status", "px4_v18.signing")
+    _string_list(signing, "unsigned_allowlist", "px4_v18.signing", ("HEARTBEAT", "RADIO_STATUS"))
+    _string_list(signing, "traffic_unsigned_allowlist", "px4_v18.signing", ("ADSB_VEHICLE", "COLLISION"))
+    return _v18_status(signing, "px4_v18.signing")
+
+
+def _validate_v18_sbom(document):
+    sbom = _mapping(document.get("sbom"), "px4_v18.sbom")
+    if sbom.get("format") != "SPDX 2.3" or sbom.get("required") is not True:
+        raise ValueError("px4_v18.sbom requires SPDX 2.3 and required=true")
+    status = _v18_status(sbom, "px4_v18.sbom")
+    if status == "measured":
+        _text(sbom, "artifact", "px4_v18.sbom")
+        _sha256_text(sbom, "sha256", "px4_v18.sbom")
+    return status
+
+
+def _validate_v18_estimator(document):
+    estimator = _mapping(document.get("estimator"), "px4_v18.estimator")
+    if estimator.get("source_parameter") != "EKF2_SENS_EN":
+        raise ValueError("px4_v18.estimator.source_parameter must be EKF2_SENS_EN")
+    if estimator.get("removed_legacy_parameter") != "EKF2_EN_BOOT":
+        raise ValueError("px4_v18.estimator.removed_legacy_parameter must be EKF2_EN_BOOT")
+    if estimator.get("fusion_status_topic") != "ESTIMATOR_SENSOR_FUSION_STATUS":
+        raise ValueError("px4_v18.estimator.fusion_status_topic must be ESTIMATOR_SENSOR_FUSION_STATUS")
+    if estimator.get("runtime_change_requires_operator") is not True:
+        raise ValueError("px4_v18.estimator.runtime_change_requires_operator must be true")
+    if estimator.get("removed_legacy_delay_parameter") != "EKF2_GPS_DELAY":
+        raise ValueError("px4_v18.estimator.removed_legacy_delay_parameter must be EKF2_GPS_DELAY")
+    _string_list(estimator, "per_receiver_delay_parameters", "px4_v18.estimator", ("SENS_GPS0_DELAY", "SENS_GPS1_DELAY"))
+    _string_list(estimator, "auxiliary_source_id_parameters", "px4_v18.estimator", tuple(f"EKF2_AGP{index}_ID" for index in range(4)))
+    if estimator.get("pps_receiver_parameter") != "PPS_CAP_GPS_ID":
+        raise ValueError("px4_v18.estimator.pps_receiver_parameter must be PPS_CAP_GPS_ID")
+    status = _v18_status(estimator, "px4_v18.estimator")
+    if status == "measured":
+        fusion = _mapping(estimator.get("fusion_status"), "px4_v18.estimator.fusion_status")
+        _counter(fusion, "intended_mask", "px4_v18.estimator.fusion_status")
+        _counter(fusion, "active_mask", "px4_v18.estimator.fusion_status")
+    return status
+
+
+def _validate_v18_continuity(document):
+    continuity = _mapping(document.get("continuity"), "px4_v18.continuity")
+    for key in (
+        "invalid_attitude_setpoint_dropped", "nonfinite_thrust_dropped",
+        "invalid_setpoint_not_offboard_signal", "nan_thrust_motor_stop",
+        "udp_send_timeout_required", "unused_command_parameters_rejected",
+    ):
+        if continuity.get(key) is not True:
+            raise ValueError(f"px4_v18.continuity.{key} must be true")
+    _number(continuity, "new_source_port_rediscovery_seconds", "px4_v18.continuity", minimum=3.0)
+    if continuity.get("deprecated_request_commands_replaced_by") != "MAV_CMD_REQUEST_MESSAGE":
+        raise ValueError("px4_v18.continuity.deprecated_request_commands_replaced_by must be MAV_CMD_REQUEST_MESSAGE")
+    status = _v18_status(continuity, "px4_v18.continuity")
+    if status == "measured":
+        _string_list(continuity, "observed_faults", "px4_v18.continuity", ())
+    return status
+
+
+def _validate_v18_bench(document):
+    bench = _mapping(document.get("bench"), "px4_v18.bench")
+    if bench.get("tool") != "px4bench":
+        raise ValueError("px4_v18.bench.tool must be px4bench")
+    for key in ("firmware_hash_required", "timeout_failure_named", "skip_is_not_pass"):
+        if bench.get(key) is not True:
+            raise ValueError(f"px4_v18.bench.{key} must be true")
+    if bench.get("arming_enabled") is not False or bench.get("allow_armed_sih") is not False:
+        raise ValueError("px4_v18.bench must disable arming and armed SIH by default")
+    status = _v18_status(bench, "px4_v18.bench")
+    if status == "measured":
+        report = _mapping(bench.get("report"), "px4_v18.bench.report")
+        _text(report, "path", "px4_v18.bench.report")
+        if report.get("status") != "PASS":
+            raise ValueError("px4_v18.bench.report.status must be PASS")
+    return status
+
+
+def _validate_v18_hitl(document):
+    hitl = _mapping(document.get("hitl"), "px4_v18.hitl")
+    if hitl.get("pwm_out_sim_required") is not True:
+        raise ValueError("px4_v18.hitl.pwm_out_sim_required must be true")
+    if hitl.get("sensor_calibration_disabled") is not True:
+        raise ValueError("px4_v18.hitl.sensor_calibration_disabled must be true")
+    return _v18_status(hitl, "px4_v18.hitl")
+
+
+def _validate_v18_evidence(document):
+    v18 = _mapping(document.get("px4_v18"), "px4_v18")
+    _text(v18, "board_revision", "px4_v18")
+    return {
+        "signing": _validate_v18_signing(v18),
+        "sbom": _validate_v18_sbom(v18),
+        "estimator": _validate_v18_estimator(v18),
+        "continuity": _validate_v18_continuity(v18),
+        "bench": _validate_v18_bench(v18),
+        "hitl": _validate_v18_hitl(v18),
+    }
+
+
 def validate_transport_manifest(document) -> dict:
     """Validate topic ownership, QoS, rates, freshness, and pending evidence."""
     document = _mapping(document, "transport manifest")
@@ -125,6 +255,7 @@ def validate_transport_manifest(document) -> dict:
         raise ValueError("transport validation requires offboard_commands_enabled=false")
     _validate_message_definitions(document)
     _validate_network(document)
+    v18_statuses = _validate_v18_evidence(document)
     topics = document.get("topics")
     if not isinstance(topics, list) or not topics:
         raise ValueError("transport manifest requires at least one topic")
@@ -171,6 +302,8 @@ def validate_transport_manifest(document) -> dict:
         "pending_topics": statuses.count("pending"),
         "measured_topics": statuses.count("measured"),
         "offboard_commands_enabled": False,
+        "v18_pending_sections": sum(status == "pending" for status in v18_statuses.values()),
+        "v18_measured_sections": sum(status == "measured" for status in v18_statuses.values()),
         "hardware_actuation_authorized": False,
     }
 

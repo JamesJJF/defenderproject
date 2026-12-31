@@ -16,6 +16,11 @@ Target configuration:
 | L4T | R39.2 | Target only |
 | CUDA | 13.2.x | Target only |
 | TensorRT | 11.4.1 | Target only |
+| PX4 firmware and messages | v1.18.0 and matching `px4_msgs` tag | Target only |
+| Firmware SBOM | SPDX 2.3 artifact and SHA-256 | **Unmeasured** |
+| MAVLink signing | Spec-compliant key provisioning and disarmed key changes | **Unmeasured** |
+| EKF2 fusion contract | `EKF2_SENS_EN` and `ESTIMATOR_SENSOR_FUSION_STATUS` masks | **Unmeasured** |
+| Hardware bench | `px4bench` with explicit firmware hash and named timeout failures | **Unmeasured** |
 | Autopilot | ARKV6X, PX4 v1.18, ARK Jetson PAB carrier | Target only |
 | Power mode | Fixed and recorded before locking clocks | **Unmeasured** |
 | CPU/GPU/EMC clocks | Stored, fixed during each run, restored afterward | **Unmeasured** |
@@ -247,6 +252,45 @@ Review privacy before sharing. Raw captures, precise locations, timestamps,
 calibration data, and operator identifiers require the same handling as mission
 logs. The evidence package is complete only after every gate has an observed
 value, threshold, and disposition.
+
+## 11. PX4 v1.18-specific fields and gates
+
+Pin `v1.18.0` and the matching `px4_msgs` tag. Do not apply requirements from
+PX4 `main` implicitly. Every item below remains **pending** until measured on
+the exact target. `PLANNED` or `CAPTURED` is not a pass.
+
+| Gate | Required observed evidence | Disposition |
+|---|---|---|
+| MAVLink signing | Spec-compliant signing state, key-provisioning state, disarmed proof before key changes, unsigned allowlist, traffic-receiver exceptions, and no encryption claim | **REQUIRED / PENDING** |
+| Firmware SBOM | SPDX 2.3 SBOM artifact and SHA-256 linked to the exact firmware and board | **REQUIRED / PENDING** |
+| EKF2 fusion | `EKF2_SENS_EN` mask, intended/active masks from `ESTIMATOR_SENSOR_FUSION_STATUS`, per-receiver `SENS_GPS0_DELAY` and `SENS_GPS1_DELAY`, auxiliary source IDs, and `PPS_CAP_GPS_ID` | **REQUIRED / PENDING** |
+| Runtime fusion changes | Separate operator-approved test case; no implicit source toggling during ordinary replay | **REQUIRED / PENDING** |
+| Invalid setpoints | Invalid attitude quaternions and non-finite thrust dropped and not counted as a valid Offboard signal; NaN-thrust motor-stop/failsafe behavior | **REQUIRED / PENDING** |
+| UDP continuity | Send-timeout evidence and new-source-port rediscovery after 3 s; no indefinite sender block | **REQUIRED / PENDING** |
+| Command schema | `MAV_CMD_REQUEST_MESSAGE` instead of deprecated request commands; unused command parameters rejected | **REQUIRED / PENDING** |
+| px4bench | Explicit firmware Git hash, boot/communication/storage/parameter/serial evidence, named timeout failures, and no unexpected SKIP | **REQUIRED / PENDING** |
+| HITL modules | `pwm_out_sim` present and sensor calibration disabled in HITL | **REQUIRED / PENDING** |
+| Board identity | Exact ARKV6X revision; ARKV6X-32X is not silently assumed to be identical | **REQUIRED / PENDING** |
+
+`SKIP` in px4bench is missing coverage, not a pass. Any arming-enabled SIH
+mission requires a separate operator authorization with output rails
+disconnected. This runbook does not authorize it.
+
+For any future `main`-based compatibility plan, use `MISSION_ITEM_INT` and
+review the removal of jMAVSim. Those main-only changes are not imposed on the
+v1.18 stable target.
+
+Validate the versioned transport manifest before capture:
+
+```bash
+python -c "from validation.px4_transport import load_transport_manifest; result = load_transport_manifest('hardware_profiles/blue_rev3_transport.json'); print(result)"
+```
+
+The expected summary has `v18_pending_sections=6` and
+`v18_measured_sections=0`. `offboard_commands_enabled=false` and
+`hardware_actuation_authorized=false` must remain set. A measured section is
+accepted only with its required artifact, masks, fault observations, or PASS
+report. A pending or failed section produces **HITL-BLOCKED**, not acceptance.
 
 ## Acceptance decision
 

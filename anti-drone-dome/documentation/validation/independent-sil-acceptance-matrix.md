@@ -34,7 +34,7 @@ commands, simulator identity hashes, result path, acceptance matrix, and
 
 | ID | Requirement and objective evidence | Current disposition | Approver |
 |---|---|---|---|
-| ENV-001 | Exact simulator commit, `uv.lock`, dependency and result identity | PLANNED | Configuration manager |
+| ENV-001 | Exact simulator commit, `uv.lock`, dependency and result identity; PX4 v1.18 SPDX 2.3 SBOM and spec-compliant signing evidence | PLANNED | Configuration manager |
 | PLANT-001 | Independent RotorPy plant, four tracks and ten races per track with raw commands/outcomes | PLANNED | Simulation/V&V lead |
 | SENSOR-001 | Bias, noise, NaN/wild samples, image delay and perception dropout logs and counters | PLANNED | Perception lead |
 | TRACK-001 | Position/velocity RMSE and fused/block NEES on fresh independent streams | **BLOCKED** | GNC/estimation lead |
@@ -42,11 +42,20 @@ commands, simulator identity hashes, result path, acceptance matrix, and
 | REPLAY-001 | External `gate-race verify`, command checksums and immutable artifact hashes | PLANNED | Independent V&V |
 | TRANSPORT-001 | Pending-frame caps/expiry, malformed/loss/duplicate/stale accounting | **BLOCKED** | Avionics lead |
 | TIMING-001 | Host-only p50/p95/p99/max stage and end-to-end timing under recorded load | PLANNED | Embedded lead |
-| HITL-001 | Signed P2 SIL and P3 Orin evidence followed by physical test authorization | **BLOCKED** | System owner and independent V&V |
+| HITL-001 | Signed P2 SIL and P3 Orin evidence followed by hash-gated `px4bench`, physical transport fault matrix, and physical test authorization | **BLOCKED** | System owner and independent V&V |
 
 `PLANNED` means the evidence requirement and capture method are defined, not
 measured. `BLOCKED` means an existing requirement is unsatisfied. No evidence
 level is promoted by this document.
+
+PX4 v1.18-specific evidence also includes `EKF2_SENS_EN` and
+`ESTIMATOR_SENSOR_FUSION_STATUS` masks, per-receiver GPS delays and source IDs,
+invalid-setpoint suppression, NaN-thrust motor-stop behavior, UDP send timeout,
+new-source-port rediscovery after 3 s, `MAV_CMD_REQUEST_MESSAGE`, and rejection
+of unused command parameters. `pwm_out_sim` is required for HITL. `px4bench`
+requires an explicit firmware hash and named timeout failures; unexpected SKIP
+is missing coverage. These requirements remain pending and do not change the
+controller or independent-SIL dry-run boundary.
 
 ## Artifact structure and checksum verification
 

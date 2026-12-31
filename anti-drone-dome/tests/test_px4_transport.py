@@ -178,3 +178,83 @@ def test_nonfinite_json_is_rejected(tmp_path):
     path.write_text('{"configured_max_rate_hz": NaN}', encoding="utf-8")
     with pytest.raises(ValueError, match="non-finite value NaN"):
         load_transport_manifest(path)
+
+
+def test_v18_evidence_is_pending_by_default():
+    summary = load_transport_manifest(MANIFEST)
+    assert summary["v18_pending_sections"] == 6
+    assert summary["v18_measured_sections"] == 0
+
+
+def test_v18_signing_requires_disarm_and_no_encryption():
+    document = _document()
+    document["px4_v18"]["signing"]["key_change_requires_disarm"] = False
+    with pytest.raises(ValueError, match="key_change_requires_disarm"):
+        validate_transport_manifest(document)
+    document = _document()
+    document["px4_v18"]["signing"]["encryption_enabled"] = True
+    with pytest.raises(ValueError, match="encryption_enabled"):
+        validate_transport_manifest(document)
+
+
+def test_v18_sbom_measured_requires_artifact_and_exact_hash():
+    document = _document()
+    sbom = document["px4_v18"]["sbom"]
+    sbom["evidence_status"] = "measured"
+    with pytest.raises(ValueError, match="artifact"):
+        validate_transport_manifest(document)
+    sbom["artifact"] = "firmware.spdx.json"
+    with pytest.raises(ValueError, match="sha256"):
+        validate_transport_manifest(document)
+    sbom["sha256"] = "a" * 64
+    assert validate_transport_manifest(document)["v18_measured_sections"] == 1
+
+
+def test_v18_estimator_measured_requires_fusion_masks():
+    document = _document()
+    estimator = document["px4_v18"]["estimator"]
+    estimator["evidence_status"] = "measured"
+    with pytest.raises(ValueError, match="fusion_status"):
+        validate_transport_manifest(document)
+    estimator["fusion_status"] = {"intended_mask": 3, "active_mask": 1}
+    assert validate_transport_manifest(document)["v18_measured_sections"] == 1
+
+
+def test_v18_continuity_and_bench_require_observed_pass():
+    document = _document()
+    continuity = document["px4_v18"]["continuity"]
+    continuity["new_source_port_rediscovery_seconds"] = 2.0
+    with pytest.raises(ValueError, match="new_source_port_rediscovery_seconds"):
+        validate_transport_manifest(document)
+    document = _document()
+    bench = document["px4_v18"]["bench"]
+    bench["evidence_status"] = "measured"
+    bench["report"] = {"path": "bench/report.json", "status": "SKIP"}
+    with pytest.raises(ValueError, match="status must be PASS"):
+        validate_transport_manifest(document)
+    bench["report"]["status"] = "PASS"
+    assert validate_transport_manifest(document)["v18_measured_sections"] == 1
+
+
+def test_v18_block_is_required():
+    document = _document()
+    del document["px4_v18"]
+    with pytest.raises(ValueError, match="px4_v18"):
+        validate_transport_manifest(document)
+
+
+def test_v18_runbooks_document_matching_gates():
+    acceptance = (Path(ROOT) / "documentation" / "validation" / "orin-sm87-hitl-acceptance.md").read_text(encoding="utf-8")
+    evidence_track = (Path(ROOT) / "documentation" / "validation" / "orin-full3d-evidence-track.md").read_text(encoding="utf-8")
+    for required in (
+        "MAVLink signing", "SPDX 2.3", "EKF2_SENS_EN",
+        "ESTIMATOR_SENSOR_FUSION_STATUS", "SENS_GPS0_DELAY", "SENS_GPS1_DELAY",
+        "PPS_CAP_GPS_ID", "NaN-thrust", "new-source-port rediscovery after 3 s",
+        "MAV_CMD_REQUEST_MESSAGE", "px4bench", "pwm_out_sim", "MISSION_ITEM_INT",
+        "v18_pending_sections=6", "v18_measured_sections=0",
+    ):
+        assert required in acceptance or required in evidence_track
+    for runbook in (acceptance, evidence_track):
+        assert "offboard_commands_enabled=false" in runbook
+        assert "HITL-BLOCKED" in runbook
+        assert "main" in runbook.lower()
