@@ -16,6 +16,7 @@ import numpy as np
 
 @dataclass(frozen=True)
 class SparseTrackerConfig:
+    matching_backend: str = "vectorized"
     template_radius: int = 3
     search_radius: int = 8
     support_radius_px: float = 20.0
@@ -31,6 +32,8 @@ class SparseTrackerConfig:
     min_support_for_motion: int = 3
 
     def __post_init__(self) -> None:
+        if self.matching_backend not in {"vectorized", "scalar"}:
+            raise ValueError("matching_backend must be vectorized or scalar")
         for name in (
             "template_radius",
             "search_radius",
@@ -140,6 +143,8 @@ def _match_template(
     destination_center: np.ndarray,
     config: SparseTrackerConfig,
 ) -> _Match:
+    if config.matching_backend == "scalar":
+        return _match_template_scalar(source, source_point, destination, destination_center, config)
     invalid = _Match(np.asarray(destination_center, dtype=np.float64), -1.0, 0.0, False)
     radius = config.template_radius
     search = config.search_radius
@@ -183,6 +188,72 @@ def _match_template(
     best_score = float(flat_scores[best_flat_index])
     second_score = float(np.partition(flat_scores, -2)[-2])
 
+    best_row, best_column = best_index
+    best_x = center_x - search + best_column
+    best_y = center_y - search + best_row
+    if 0 < best_row < size - 1 and 0 < best_column < size - 1:
+        offset_x = _subpixel_offset(scores[best_row, best_column - 1:best_column + 2])
+        offset_y = _subpixel_offset(scores[best_row - 1:best_row + 2, best_column])
+    else:
+        offset_x = offset_y = 0.0
+    uniqueness = max(0.0, best_score - second_score) if math.isfinite(second_score) else 1.0
+    confidence = float(np.clip(best_score, 0.0, 1.0) * np.clip(uniqueness / 0.05, 0.0, 1.0))
+    return _Match(
+        np.array([best_x + offset_x, best_y + offset_y], dtype=np.float64),
+        float(best_score),
+        confidence,
+        True,
+    )
+
+
+def _match_template_scalar(
+    source: np.ndarray,
+    source_point: np.ndarray,
+    destination: np.ndarray,
+    destination_center: np.ndarray,
+    config: SparseTrackerConfig,
+) -> _Match:
+    """Reference loop implementation for trusted baseline and differential A/B."""
+    invalid = _Match(np.asarray(destination_center, dtype=np.float64), -1.0, 0.0, False)
+    radius = config.template_radius
+    search = config.search_radius
+    if not _inside_template(source_point, source.shape, radius) or not np.all(np.isfinite(destination_center)):
+        return invalid
+    center_x, center_y = np.rint(destination_center).astype(int)
+    height, width = destination.shape
+    extent = radius + search
+    if not (extent <= center_x < width - extent and extent <= center_y < height - extent):
+        return invalid
+    source_x, source_y = np.rint(source_point).astype(int)
+    template = np.asarray(
+        source[source_y - radius:source_y + radius + 1, source_x - radius:source_x + radius + 1],
+        dtype=np.float64,
+    )
+    template_zero_mean = template - template.mean()
+    template_energy = float(np.sum(template_zero_mean ** 2))
+    if template_energy / template.size < config.min_texture_variance:
+        return invalid
+    size = 2 * search + 1
+    scores = np.full((size, size), -np.inf, dtype=np.float64)
+    best_score = -np.inf
+    second_score = -np.inf
+    best_index = (0, 0)
+    for row, y in enumerate(range(center_y - search, center_y + search + 1)):
+        for column, x in enumerate(range(center_x - search, center_x + search + 1)):
+            candidate = np.asarray(
+                destination[y - radius:y + radius + 1, x - radius:x + radius + 1],
+                dtype=np.float64,
+            )
+            candidate_zero_mean = candidate - candidate.mean()
+            denominator = math.sqrt(template_energy * float(np.sum(candidate_zero_mean ** 2)))
+            score = float(np.sum(template_zero_mean * candidate_zero_mean) / denominator) if denominator > 0.0 else -1.0
+            scores[row, column] = score
+            if score > best_score:
+                second_score = best_score
+                best_score = score
+                best_index = (row, column)
+            elif score > second_score:
+                second_score = score
     best_row, best_column = best_index
     best_x = center_x - search + best_column
     best_y = center_y - search + best_row

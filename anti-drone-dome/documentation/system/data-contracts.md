@@ -70,6 +70,13 @@ Flight-log validation can ingest ENU or NED and converts before alignment.
 | `aegis.vision-inference-ab.v1` | Proposed Orin vision A/B evidence | Model/input/variant identity, output parity, raw timing, cold start, quality, drops, thermal/power, and gate results |
 | `aegis.dem-terrain-evidence.v1` | Offline DEM and zarrscape evidence | Source/evidence status, aligned ground/obstacle/slope deltas, false/missed obstacles, zarr validation, and no-controller boundary |
 | `aegis.swarm-mission.v1` | Standalone swarm mission planner | Per-drone role/law/strategy, energy, handoffs, deconfliction, communication holds, bounded reacquisition/recovery, and no-actuation boundary |
+| `aegis.sparse-lidar-replay-evidence.v1` | Standalone sparse/LiDAR synthetic replay | Tracking/LiDAR accuracy, bounded runtime, acceptance gates, and no-recorded/hardware boundary |
+| `aegis.sparse-lidar-replay-acceptance.v1` | Sparse/LiDAR acceptance protocol | Provenance, synthetic gates, recorded campaign requirements, and promotion order |
+| `aegis.recorded-validation-manifest.v1` | Safe recorded NPZ manifest | Dataset hashes, license review, conversion identity, split/role/scenario/block, and safe array contracts |
+| `aegis.sparse-recorded-replay.v1` | Recorded sparse-clip replay | Queried-first metrics, query groups, deterministic repetitions, and host timing |
+| `aegis.lidar-recorded-replay.v1` | Recorded LiDAR trajectory replay | Exact-index position APE, timing gaps, excess jumps, and host timing |
+| `aegis.recorded-campaign.v1` | Recorded replay campaign | Per-dataset reports, per-video macro averages, dry-run/recorded status, and pending acceptance |
+| `aegis.recorded-paired-comparison.v1` | Paired recorded campaign comparison | Input identity, block-bootstrap deltas/CI, statistical evaluability, and review-required acceptance |
 
 ## Tactical UDP
 
