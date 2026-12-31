@@ -15,7 +15,7 @@ Target configuration:
 | JetPack | 7.2.x | Target only |
 | L4T | R39.2 | Target only |
 | CUDA | 13.2.x | Target only |
-| TensorRT | 11.4.1 | Target only |
+| TensorRT | 10.16.2 | Target only |
 | PX4 firmware and messages | v1.18.0 and matching `px4_msgs` tag | Target only |
 | Firmware SBOM | SPDX 2.3 artifact and SHA-256 | **Unmeasured** |
 | MAVLink signing | Spec-compliant key provisioning and disarmed key changes | **Unmeasured** |
@@ -77,7 +77,7 @@ clock locks, power-mode changes, device initialization, or actuation. It writes
 only the selected evidence directory and records missing tools or permissions as
 `UNAVAILABLE`, never as an environment pass.
 
-Require SM87, JetPack 7.2.x, L4T R39.2, CUDA 13.2.x, and TensorRT 11.4.1 in the
+Require SM87, JetPack 7.2.x, L4T R39.2, CUDA 13.2.x, and TensorRT 10.16.2 in the
 captured output. If any item differs, stop and record `ENV-MISMATCH`; do not
 silently retitle the evidence. The timer-resolution result must be `<= 0.01 ms`.
 Preserve `chronyc` output and PTP status; only same-clock measurements may
@@ -290,7 +290,12 @@ The expected summary has `v18_pending_sections=6` and
 `v18_measured_sections=0`. `offboard_commands_enabled=false` and
 `hardware_actuation_authorized=false` must remain set. A measured section is
 accepted only with its required artifact, masks, fault observations, or PASS
-report. A pending or failed section produces **HITL-BLOCKED**, not acceptance.
+report. Measured signing requires `key_provisioning_status=provisioned` and a
+named artifact with its exact SHA-256; measured HITL likewise requires a named
+artifact and exact SHA-256. Measured continuity requires at least one nonblank
+entry in `observed_faults`, and the reviewer must verify coverage of every
+required fault case. A pending or failed section produces **HITL-BLOCKED**, not
+acceptance.
 
 ## Acceptance decision
 

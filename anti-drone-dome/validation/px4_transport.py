@@ -139,6 +139,11 @@ def _sha256_text(mapping, key, label):
     return value
 
 
+def _validate_hashed_artifact(mapping, label):
+    _text(mapping, "artifact", label)
+    _sha256_text(mapping, "sha256", label)
+
+
 def _validate_v18_signing(document):
     signing = _mapping(document.get("signing"), "px4_v18.signing")
     for key in ("spec_compliant", "key_change_requires_disarm", "setup_signing_never_forwarded", "all_links_require_signed_messages"):
@@ -149,7 +154,12 @@ def _validate_v18_signing(document):
     _text(signing, "key_provisioning_status", "px4_v18.signing")
     _string_list(signing, "unsigned_allowlist", "px4_v18.signing", ("HEARTBEAT", "RADIO_STATUS"))
     _string_list(signing, "traffic_unsigned_allowlist", "px4_v18.signing", ("ADSB_VEHICLE", "COLLISION"))
-    return _v18_status(signing, "px4_v18.signing")
+    status = _v18_status(signing, "px4_v18.signing")
+    if status == "measured":
+        if signing["key_provisioning_status"].strip().lower() != "provisioned":
+            raise ValueError("px4_v18.signing measured evidence requires key_provisioning_status=provisioned")
+        _validate_hashed_artifact(signing, "px4_v18.signing")
+    return status
 
 
 def _validate_v18_sbom(document):
@@ -158,8 +168,7 @@ def _validate_v18_sbom(document):
         raise ValueError("px4_v18.sbom requires SPDX 2.3 and required=true")
     status = _v18_status(sbom, "px4_v18.sbom")
     if status == "measured":
-        _text(sbom, "artifact", "px4_v18.sbom")
-        _sha256_text(sbom, "sha256", "px4_v18.sbom")
+        _validate_hashed_artifact(sbom, "px4_v18.sbom")
     return status
 
 
@@ -201,7 +210,9 @@ def _validate_v18_continuity(document):
         raise ValueError("px4_v18.continuity.deprecated_request_commands_replaced_by must be MAV_CMD_REQUEST_MESSAGE")
     status = _v18_status(continuity, "px4_v18.continuity")
     if status == "measured":
-        _string_list(continuity, "observed_faults", "px4_v18.continuity", ())
+        faults = _string_list(continuity, "observed_faults", "px4_v18.continuity", ())
+        if not faults or any(not fault.strip() for fault in faults):
+            raise ValueError("px4_v18.continuity measured evidence requires non-empty observed_faults")
     return status
 
 
@@ -229,7 +240,10 @@ def _validate_v18_hitl(document):
         raise ValueError("px4_v18.hitl.pwm_out_sim_required must be true")
     if hitl.get("sensor_calibration_disabled") is not True:
         raise ValueError("px4_v18.hitl.sensor_calibration_disabled must be true")
-    return _v18_status(hitl, "px4_v18.hitl")
+    status = _v18_status(hitl, "px4_v18.hitl")
+    if status == "measured":
+        _validate_hashed_artifact(hitl, "px4_v18.hitl")
+    return status
 
 
 def _validate_v18_evidence(document):

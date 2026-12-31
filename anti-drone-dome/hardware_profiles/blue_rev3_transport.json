@@ -29,6 +29,8 @@
       "encryption_enabled": false,
       "unsigned_allowlist": ["HEARTBEAT", "RADIO_STATUS"],
       "traffic_unsigned_allowlist": ["ADSB_VEHICLE", "COLLISION"],
+      "artifact": null,
+      "sha256": null,
       "evidence_status": "pending"
     },
     "sbom": {
@@ -75,6 +77,8 @@
     "hitl": {
       "pwm_out_sim_required": true,
       "sensor_calibration_disabled": true,
+      "artifact": null,
+      "sha256": null,
       "evidence_status": "pending"
     }
   },

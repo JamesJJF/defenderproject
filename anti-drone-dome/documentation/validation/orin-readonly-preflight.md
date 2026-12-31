@@ -54,7 +54,7 @@ PY
 ```
 
 Before any timed workload, manually verify the target contract: Orin NX 16 GB /
-SM87, JetPack 7.2.x, L4T R39.2, CUDA 13.2.x, TensorRT 11.4.1, recorded power mode,
+SM87, JetPack 7.2.x, L4T R39.2, CUDA 13.2.x, TensorRT 10.16.2, recorded power mode,
 and timer resolution `<= 0.01 ms`. A missing or mismatched item is
 `ENV-MISMATCH` or `UNVERIFIED`, not evidence of a different supported target.
 

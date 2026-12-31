@@ -258,3 +258,47 @@ def test_v18_runbooks_document_matching_gates():
         assert "offboard_commands_enabled=false" in runbook
         assert "HITL-BLOCKED" in runbook
         assert "main" in runbook.lower()
+
+
+def test_v18_signing_measured_requires_provisioned_key_and_hashed_artifact():
+    document = _document()
+    signing = document["px4_v18"]["signing"]
+    signing["evidence_status"] = "measured"
+    with pytest.raises(ValueError, match="key_provisioning_status=provisioned"):
+        validate_transport_manifest(document)
+    signing["key_provisioning_status"] = "unverified"
+    with pytest.raises(ValueError, match="key_provisioning_status=provisioned"):
+        validate_transport_manifest(document)
+    signing["key_provisioning_status"] = "provisioned"
+    with pytest.raises(ValueError, match="artifact"):
+        validate_transport_manifest(document)
+    signing["artifact"] = "signing/evidence.json"
+    with pytest.raises(ValueError, match="sha256"):
+        validate_transport_manifest(document)
+    signing["sha256"] = "a" * 64
+    assert validate_transport_manifest(document)["v18_measured_sections"] == 1
+
+
+def test_v18_continuity_measured_rejects_empty_or_blank_faults():
+    document = _document()
+    continuity = document["px4_v18"]["continuity"]
+    continuity["evidence_status"] = "measured"
+    for faults in ([], ["", "   "]):
+        continuity["observed_faults"] = faults
+        with pytest.raises(ValueError, match="non-empty observed_faults"):
+            validate_transport_manifest(document)
+    continuity["observed_faults"] = ["invalid-attitude"]
+    assert validate_transport_manifest(document)["v18_measured_sections"] == 1
+
+
+def test_v18_hitl_measured_requires_hashed_artifact():
+    document = _document()
+    hitl = document["px4_v18"]["hitl"]
+    hitl["evidence_status"] = "measured"
+    with pytest.raises(ValueError, match="artifact"):
+        validate_transport_manifest(document)
+    hitl["artifact"] = "hitl/module-and-calibration-evidence.json"
+    with pytest.raises(ValueError, match="sha256"):
+        validate_transport_manifest(document)
+    hitl["sha256"] = "b" * 64
+    assert validate_transport_manifest(document)["v18_measured_sections"] == 1
