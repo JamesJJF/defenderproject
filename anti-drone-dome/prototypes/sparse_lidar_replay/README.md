@@ -116,3 +116,10 @@ Accuracy and track validity come first, followed by reaction-time evidence,
 downstream shadow replay, Orin measurements, and independent HITL/flight evidence.
 No synthetic or host result authorizes production coupling, changes the controller,
 or establishes qualification/certification.
+
+## Recorded-dataset package
+
+See `RECORDED_VALIDATION.md` for the safe NPZ contracts, manifest validation,
+exact baseline/candidate commands, block-bootstrap comparison, and independent
+reviewer checklist. Recorded status is currently `AWAITING_DATASET`; the included
+dry run is synthetic workflow evidence only.

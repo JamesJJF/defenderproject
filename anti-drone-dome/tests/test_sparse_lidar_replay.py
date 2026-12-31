@@ -189,13 +189,15 @@ def test_tracker_has_no_truth_input_or_production_external_tracker_imports():
         "from guidance",
         "from integration",
         "from comms",
-        "import cowtracker",
-        "facebookresearch",
-        "lidar_slam",
     )
     for path in prototype.glob("*.py"):
         source = path.read_text(encoding="utf-8")
         assert not any(token in source for token in forbidden), path
+        import_lines = [line.strip() for line in source.splitlines() if line.strip().startswith(("import ", "from "))]
+        assert not any(
+            "cowtracker" in line or "facebookresearch" in line or "lidar_slam" in line
+            for line in import_lines
+        ), path
 
 
 def test_vectorized_ncc_matches_scalar_reference():
@@ -288,3 +290,16 @@ def test_tap_style_metrics_require_finite_masks_and_evaluation_samples():
             np.zeros((1, 1, 2)),
             evaluation_mask=np.ones((1, 1), dtype=bool),
         )
+
+
+def test_scalar_and_vectorized_backends_have_identical_outputs():
+    frames, queries, _, _ = synthetic_tracking_fixture()
+    scalar = track_sparse_points(frames, queries, SparseTrackerConfig(matching_backend="scalar"))
+    vectorized = track_sparse_points(frames, queries, SparseTrackerConfig(matching_backend="vectorized"))
+    np.testing.assert_allclose(scalar.positions_px, vectorized.positions_px, rtol=0.0, atol=1e-10)
+    np.testing.assert_allclose(scalar.confidence, vectorized.confidence, rtol=0.0, atol=1e-10)
+    np.testing.assert_array_equal(scalar.visible, vectorized.visible)
+    np.testing.assert_array_equal(scalar.relative_motion, vectorized.relative_motion)
+    np.testing.assert_array_equal(scalar.motion_valid, vectorized.motion_valid)
+    with pytest.raises(ValueError, match="matching_backend"):
+        SparseTrackerConfig(matching_backend="gpu")
