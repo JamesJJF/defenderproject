@@ -8,7 +8,10 @@ from guidance.setpoint import ned_to_enu
 
 class APNController:
     def __init__(self, terminal_law: str = "pd"):
-        self.guidance = PurePursuitGuidance(terminal_law=terminal_law)
+        self.guidance = PurePursuitGuidance(
+            terminal_law=terminal_law,
+            own_acc_gain=1.0 if terminal_law == "pd" else 0.0,
+        )
 
     def predict(self, observation, env):
         state = env.controller_state()

@@ -14,6 +14,7 @@ from guidance.setpoint import ned_to_enu
 from ml.observation import encode_observation, encode_observation_v2
 from ml.scenario_curriculum import sample_scenario
 from ml.kalman_track_estimator import KalmanTrackEstimator
+from ml.singer_track_estimator import SingerTrackEstimator
 from scenarios import (
     ATTACK_PATTERNS,
     INTRUDER_TYPES,
@@ -35,8 +36,18 @@ class InterceptionEnv(gym.Env):
         curriculum_level=1.0,
         observation_version="v1",
         fixed_scenario=None,
+        track_estimator_mode="singer",
+        singer_estimator_params=None,
     ):
         super().__init__()
+        allowed_est = {"beta", "process_noise", "max_acceleration_mps2"}
+        est_params = {"beta": 4.0, "process_noise": 1800.0, "max_acceleration_mps2": 80.0}
+        if singer_estimator_params is not None:
+            unknown = set(singer_estimator_params) - allowed_est
+            if unknown:
+                raise ValueError(f"unsupported singer_estimator_params keys: {sorted(unknown)}")
+            est_params.update({k: float(v) for k, v in singer_estimator_params.items()})
+        self._singer_estimator_params = est_params
         self.pattern_name = pattern
         self.intruder_type_name = intruder_type
         self.domain_randomization = domain_randomization
@@ -46,8 +57,11 @@ class InterceptionEnv(gym.Env):
         self.fixed_scenario = fixed_scenario
         if observation_version not in ("v1", "v2"):
             raise ValueError("observation_version must be 'v1' or 'v2'")
+        if track_estimator_mode not in ("singer", "legacy"):
+            raise ValueError("track_estimator_mode must be 'singer' or 'legacy'")
+        self.track_estimator_mode = track_estimator_mode
         self.observation_version = observation_version
-        self._apn = PurePursuitGuidance()
+        self._apn = PurePursuitGuidance(terminal_law="pd", own_acc_gain=1.0)
         self.dt = 0.05
         self.max_steps = 2400
         self.action_space = spaces.Box(-1.0, 1.0, shape=(3,), dtype=np.float32)
@@ -104,6 +118,7 @@ class InterceptionEnv(gym.Env):
         self.intruder_velocity = np.zeros(3, dtype=np.float32)
         self.interceptor_position = np.asarray(interceptor_start, dtype=np.float32)
         self.interceptor_velocity = np.zeros(3, dtype=np.float32)
+        self._own_acceleration = np.zeros(3, dtype=np.float32)
         if self.scenario is not None:
             self.wind = np.asarray(self.scenario.wind_mps, dtype=np.float32)
         else:
@@ -143,10 +158,18 @@ class InterceptionEnv(gym.Env):
             [self.intruder_position.copy()],
             maxlen=max(4, int(1.0 / self.dt) + 2),
         )
-        self._track_estimator = KalmanTrackEstimator(
-            dt=self.dt,
-            meas_std=self.environment["radar_noise_std_m"],
-        )
+        if self.track_estimator_mode == "singer":
+            self._track_estimator = SingerTrackEstimator(
+                meas_std=self.environment["radar_noise_std_m"],
+                beta=self._singer_estimator_params["beta"],
+                process_noise=self._singer_estimator_params["process_noise"],
+                max_acceleration_mps2=self._singer_estimator_params["max_acceleration_mps2"],
+            )
+        else:
+            self._track_estimator = KalmanTrackEstimator(
+                dt=self.dt,
+                meas_std=self.environment["radar_noise_std_m"],
+            )
         self.sensor_age_s = 0.0
         self._evasion_phase = float(self.np_random.uniform(0.0, 2.0 * math.pi))
         self.steps = 0
@@ -172,10 +195,14 @@ class InterceptionEnv(gym.Env):
         self.applied_acceleration += actuator_alpha * (
             commanded_acceleration - self.applied_acceleration
         )
+        velocity_before = self.interceptor_velocity.copy()
         self.interceptor_velocity += self.applied_acceleration * self.dt
         speed = float(np.linalg.norm(self.interceptor_velocity))
         if speed > 70.0:
             self.interceptor_velocity *= 70.0 / speed
+        self._own_acceleration = (
+            (self.interceptor_velocity - velocity_before) / self.dt
+        ).astype(np.float32)
         interceptor_previous = self.interceptor_position.copy()
         self.interceptor_position += self.interceptor_velocity * self.dt
         intruder_previous = self.intruder_position.copy()
@@ -302,19 +329,37 @@ class InterceptionEnv(gym.Env):
 
     def controller_state(self):
         track_estimate = self._track_estimator.state(self.steps * self.dt)
+        sensor_detected = self.track_confidence > 0.0
+        track_age = track_estimate["track_age_s"]
+        has_track = self._track_estimator.measurement_count > 0 and track_age is not None
+        # Continue guiding on bounded Kalman coast during sensor dropouts rather
+        # than zeroing commands; ``detected`` keeps its raw-sensor meaning for
+        # callers and tests that distinguish fresh returns from coasting.
+        coasting = bool(not sensor_detected and has_track and track_age < 2.0)
+        effective_conf = (
+            float(self.track_confidence) if sensor_detected else (0.35 if has_track else 0.0)
+        )
+        position_std = track_estimate.get("position_std_m")
         return {
             "interceptor": {
                 "position": tuple(self.interceptor_position),
                 "velocity": tuple(self.interceptor_velocity),
+                "acceleration": tuple(float(x) for x in self._own_acceleration),
+                "energy_remaining_fraction": float(self.battery_fraction),
             },
             "track": {
-                "detected": self.track_confidence > 0.0,
-                "position_estimate": tuple(self.sensed_intruder_position),
+                "detected": bool(sensor_detected),
+                "coasting": coasting,
+                "position_estimate": track_estimate["position_estimate"],
                 "velocity": track_estimate["velocity"],
                 "acceleration": track_estimate["acceleration"],
                 "measurement_time_s": track_estimate["measurement_time_s"],
                 "projected_to_time_s": track_estimate["projected_to_time_s"],
-                "track_age_s": track_estimate["track_age_s"],
+                "track_age_s": track_age,
+                "position_std_m": float(position_std) if position_std is not None else 50.0,
+                "sensor_confidence": float(self.track_confidence),
+                "confidence": effective_conf,
+                "track_confidence": effective_conf,
             },
         }
 

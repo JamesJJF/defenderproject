@@ -1,0 +1,49 @@
+{
+  "schema": "aegis.hardware-profile.v1",
+  "profile_id": "px4-sitl-wsl-gz-x500-v1",
+  "label": "PX4 v1.14.3 SITL x500 in Gazebo Harmonic (WSL2 px4-gz), simulation-only",
+  "mode": "sitl",
+  "autopilot": {
+    "protocol": "mavlink",
+    "firmware": "PX4 v1.14.3",
+    "endpoint": "udp://127.0.0.1:14580",
+    "companion_bind": "udpin:0.0.0.0:14540"
+  },
+  "vehicle": {
+    "name": "Gazebo x500 quadcopter (simulated airframe)",
+    "mass_kg": 2.0,
+    "max_speed_mps": 15.0,
+    "max_accel_mps2": 12.0,
+    "battery_capacity_wh": 200.0
+  },
+  "sensors": [
+    {"name": "SITL IMU (HIGHRES_IMU)", "protocol": "mavlink", "rate_hz": 100.0, "calibration_required": false, "evidence_status": "simulation"},
+    {"name": "SITL barometer (SCALED_PRESSURE)", "protocol": "mavlink", "rate_hz": 20.0, "calibration_required": false, "evidence_status": "simulation"},
+    {"name": "SITL GNSS (GPS_RAW_INT, Gazebo simulated receiver)", "protocol": "mavlink", "rate_hz": 10.0, "calibration_required": false, "evidence_status": "simulation"},
+    {"name": "SITL EKF local position (LOCAL_POSITION_NED)", "protocol": "mavlink", "rate_hz": 50.0, "calibration_required": false, "evidence_status": "simulation"}
+  ],
+  "links": [
+    {"name": "MAVLink offboard UDP (companion 14540 -> PX4 14580)", "protocol": "mavlink", "rate_hz": 40.0}
+  ],
+  "safety": {
+    "actuation_enabled": false,
+    "simulation_only": true,
+    "requires_explicit_arm_ack": true,
+    "requires_props_removed_ack": true,
+    "approved_test_site_required": true,
+    "notes": "Physical actuation stays disabled. Simulated PX4 arming requires both mode=sitl, PX4 autopilot heartbeat, and explicit --confirm-sitl-arm CLI flag."
+  },
+  "validation_gates": {
+    "minimum_intercept_rate": 0.0,
+    "maximum_duration_p95_s": 60.0,
+    "maximum_energy_p95": 1.0,
+    "maximum_action_saturation_fraction": 1.0,
+    "maximum_trajectory_rmse_m": 3.0,
+    "maximum_timing_offset_s": 1.0
+  },
+  "validation_gates_evidence_status": "proposed_sitl_lab_gates_not_certified",
+  "evidence": {
+    "status": "design-placeholder",
+    "note": "Vehicle physical parameters for SITL profile bookkeeping only; Gazebo model dynamics govern simulated flight."
+  }
+}
