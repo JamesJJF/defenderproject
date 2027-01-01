@@ -214,9 +214,12 @@ class SITLBridge:
         self._recv_running = False
         if self._recv_thread is not None:
             self._recv_thread.join(timeout=1.0)
-        disarm_error = None
-        if self._conn and self._armed:
-            disarm_error = self._request_disarm()
+        disarm_error = self._last_receive_error if self._armed else None
+        if self._armed:
+            if self._conn:
+                disarm_error = self._request_disarm()
+            elif not disarm_error:
+                disarm_error = "disarm unconfirmed: no active connection"
             if disarm_error:
                 print(f"[SITL] {disarm_error}")
         if self._conn:

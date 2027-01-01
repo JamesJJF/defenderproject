@@ -87,6 +87,35 @@ def test_close_disarm_send_failure_is_reported_not_hidden():
     assert "injected disarm failure" in health["last_receive_error"]
 
 
+def test_repeated_close_preserves_disarm_failure():
+    bridge = SITLBridge()
+    conn = FakeConnection()
+    conn.mav.fail_commands = True
+    bridge._conn = conn
+    bridge._connected = True
+    bridge._guided = True
+    bridge._armed = True
+
+    bridge.close()
+    first_error = bridge.health()["last_receive_error"]
+    bridge.close()
+
+    health = bridge.health()
+    assert health["armed"] is True
+    assert health["last_receive_error"] == first_error
+
+
+def test_close_armed_without_connection_is_unconfirmed():
+    bridge = SITLBridge()
+    bridge._armed = True
+
+    bridge.close()
+
+    health = bridge.health()
+    assert health["armed"] is True
+    assert "no active connection" in health["last_receive_error"]
+
+
 def test_close_disarm_ack_timeout_is_not_confirmed():
     bridge = SITLBridge()
     conn = FakeConnection()
