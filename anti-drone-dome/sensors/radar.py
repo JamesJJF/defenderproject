@@ -695,8 +695,8 @@ class MultiTargetRadar:
 
         Each target mapping needs ``id`` and ``position``; ``rcs``, ``type``,
         and ``threat_level`` are optional measurement metadata. Association is
-        globally optimal when SciPy is available, with a deterministic greedy
-        fallback and one measurement per track and track per measurement.
+        always globally optimal (SciPy or exact built-in Hungarian fallback),
+        with one measurement per track and one track per measurement.
         """
         if timestamp_s is None:
             self._time_s += self.dt
@@ -746,7 +746,15 @@ class MultiTargetRadar:
             coasted = self._project(track, now)
             if now - self._last_update[track_id] <= self.max_coast_s:
                 coasted["coasted"] = True
-                coasted["confidence"] = float(track.get("confidence", 0.5)) * 0.95
+                # Time-scaled decay: 0.95 per nominal self.dt regardless of how
+                # often scan_many() is called with explicit timestamps.
+                prev_time = float(track.get("projected_to_time_s", now))
+                elapsed_s = max(0.0, now - prev_time)
+                decay = math.exp(math.log(0.95) * (elapsed_s / self.dt))
+                base_conf = float(track.get("confidence", 0.5))
+                if not math.isfinite(base_conf):
+                    base_conf = 0.0
+                coasted["confidence"] = max(0.0, min(1.0, base_conf * decay))
                 updated[track_id] = coasted
                 last_update[track_id] = self._last_update[track_id]
 
