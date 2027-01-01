@@ -17,10 +17,88 @@ import time
 from collections import deque
 import numpy as np
 
+def _linear_sum_assignment_fallback(cost_matrix):
+    """Exact rectangular minimum-cost assignment without SciPy (Kuhn-Munkres).
+
+    Equivalent semantics to ``scipy.optimize.linear_sum_assignment``:
+    - O(rows^2 * cols) augmenting-path Hungarian algorithm (transpose handled for wide/tall).
+    - Returns (row_ind, col_ind) int64 arrays with row_ind sorted ascending.
+    - Raises ValueError on non-2D or non-finite cost matrices (SciPy contract).
+    """
+    cost = np.asarray(cost_matrix, dtype=np.float64)
+    if cost.ndim != 2:
+        raise ValueError("cost matrix must be two-dimensional")
+    if not np.all(np.isfinite(cost)):
+        raise ValueError("cost matrix must be finite")
+    n_rows, n_cols = cost.shape
+    if n_rows == 0 or n_cols == 0:
+        return np.array([], dtype=np.int64), np.array([], dtype=np.int64)
+
+    transposed = n_rows > n_cols
+    m = cost.T if transposed else cost
+    n = m.shape[0]  # n <= m guaranteed
+    rows_list = [[float(x) for x in m[i]] for i in range(n)]
+    m_cols = m.shape[1]
+    u = [0.0] * (n + 1)
+    v = [0.0] * (m_cols + 1)
+    p = [0] * (m_cols + 1)
+    way = [0] * (m_cols + 1)
+
+    for i in range(1, n + 1):
+        p[0] = i
+        j0 = 0
+        minv = [float("inf")] * (m_cols + 1)
+        used = [False] * (m_cols + 1)
+        while True:
+            used[j0] = True
+            i0 = p[j0]
+            row = rows_list[i0 - 1]
+            ui = u[i0]
+            delta = float("inf")
+            j1 = 0
+            for j in range(1, m_cols + 1):
+                if not used[j]:
+                    cur = row[j - 1] - ui - v[j]
+                    if cur < minv[j]:
+                        minv[j] = cur
+                        way[j] = j0
+                    if minv[j] < delta:
+                        delta = minv[j]
+                        j1 = j
+            for j in range(m_cols + 1):
+                if used[j]:
+                    u[p[j]] += delta
+                    v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while j0:
+            j1 = way[j0]
+            p[j0] = p[j1]
+            j0 = j1
+
+    pairs = []
+    for j in range(1, m_cols + 1):
+        if p[j] != 0:
+            a_row, b_col = p[j] - 1, j - 1
+            pairs.append((b_col, a_row) if transposed else (a_row, b_col))
+    pairs.sort(key=lambda pair: pair[0])
+    return (
+        np.array([r for r, _ in pairs], dtype=np.int64),
+        np.array([c for _, c in pairs], dtype=np.int64),
+    )
+
+
 try:
-    from scipy.optimize import linear_sum_assignment
-except ImportError:  # Preserve the dependency-free greedy fallback.
-    linear_sum_assignment = None
+    from scipy.optimize import linear_sum_assignment as _scipy_linear_sum_assignment
+except ImportError:
+    _scipy_linear_sum_assignment = None
+
+linear_sum_assignment = (
+    _scipy_linear_sum_assignment if _scipy_linear_sum_assignment is not None else _linear_sum_assignment_fallback
+)
 
 from sensors.radar_model import RadarDetectionModel
 
@@ -606,12 +684,8 @@ class MultiTargetRadar:
         distances = np.linalg.norm(
             measured[:, np.newaxis, :] - predicted[np.newaxis, :, :], axis=2
         )
-        assignment = (
-            self._greedy_assignment
-            if linear_sum_assignment is None
-            else self._optimal_assignment
-        )
-        associations = assignment(distances, track_ids, self.association_gate_m)
+        # Optimal assignment is always available (SciPy or exact built-in fallback).
+        associations = self._optimal_assignment(distances, track_ids, self.association_gate_m)
         matched_detections = {index for index, _ in associations}
         matched_tracks = {track_id for _, track_id in associations}
         return associations, matched_detections, matched_tracks
