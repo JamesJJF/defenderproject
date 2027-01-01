@@ -32,6 +32,8 @@ class DataLink:
         self._sock = None
         self._last_send_error_log = 0.0
         self._last_send_log = 0.0
+        self._last_receive_error = None
+        self._last_receive_error_log = 0.0
         self._setup(port)
 
     def _setup(self, port: int):
@@ -118,11 +120,32 @@ class DataLink:
                 "position_estimate": (x, y, z),
                 "velocity": (vx, vy, vz),
                 "timestamp": time.time(),
+                "coasted": False,
+                "stale": False,
+                "receive_error": None,
             }
             self._last_track = track
+            self._last_receive_error = None
             return track
-        except Exception:
-            return self._last_track
+        except Exception as exc:
+            error = str(exc)
+            self._last_receive_error = error
+            now = time.time()
+            if now - self._last_receive_error_log > 5.0:
+                fallback = "coasted evidence" if self._last_track is not None else "no track available"
+                print(f"DATALINK: receive_track failed; {fallback}: {error}")
+                self._last_receive_error_log = now
+            if self._last_track is None:
+                return None
+            # Never present a previous packet as fresh evidence. Preserve its
+            # original timestamp and make the fallback and failure explicit.
+            coasted = dict(self._last_track)
+            coasted.update({
+                "coasted": True,
+                "stale": True,
+                "receive_error": error,
+            })
+            return coasted
 
     def close(self):
         if self._conn:
