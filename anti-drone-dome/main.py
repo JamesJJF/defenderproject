@@ -428,7 +428,7 @@ def _connect_sitl_for_mission():
     because that would make ArduPilot SITL results look like they were measured
     on ArduPilot when they were not.
     """
-    bridge = SITLBridge(addr=_SITL_ADDR, port=_SITL_PORT)
+    bridge = SITLBridge(addr=_SITL_ADDR, port=_SITL_PORT, force_disarm=True)
     if not bridge.connect():
         reason = bridge.last_error or "unknown SITL connection failure"
         raise SITLBridgeUnavailableError(

@@ -113,7 +113,13 @@ class SITLBridge:
         arm_retry_interval_s: float = ARM_RETRY_INTERVAL_S,
         max_arm_attempts: int = MAX_ARM_ATTEMPTS,
         takeoff_timeout_s: float = TAKEOFF_TIMEOUT_S,
+        force_disarm: bool = False,
     ):
+        # force_disarm=True is used only for SITL/bench runs (main.py with
+        # USE_SITL=True), because ArduPilot otherwise rejects disarm while in
+        # flight with MAV_RESULT 4 (param1=0 is land-only disarm). On real
+        # hardware, leave force_disarm=False (operator-approved disarm flow).
+        self._force_disarm = bool(force_disarm)
         self._addr = addr
         self._port = port
         self._conn = None
@@ -139,6 +145,7 @@ class SITLBridge:
 
         self._takeoff_complete = False
         self._takeoff_pending = False
+        self._force_disarm = bool(force_disarm)
         self._last_error: str | None = None
         self.arm_attempt_count = 0
         self.status_messages: list[str] = []
@@ -294,7 +301,7 @@ class SITLBridge:
                 self._conn.target_system,
                 self._conn.target_component,
                 mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
-                0, 0, 0, 0, 0, 0, 0, 0,
+                1 if self._force_disarm else 0, 0, 0, 0, 0, 0, 0, 0,
             )
             deadline = time.monotonic() + timeout_s
             while True:
