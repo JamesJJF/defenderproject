@@ -36,7 +36,12 @@ def _fake_mavlink_ns():
         MAV_CMD_COMPONENT_ARM_DISARM=400,
         MAV_CMD_NAV_TAKEOFF=22,
         MAV_RESULT_ACCEPTED=0,
+        MAV_RESULT_TEMPORARILY_REJECTED=1,
+        MAV_RESULT_DENIED=2,
+        MAV_RESULT_UNSUPPORTED=3,
         MAV_RESULT_FAILED=4,
+        MAV_RESULT_IN_PROGRESS=5,
+        MAV_RESULT_CANCELLED=6,
         MAV_MODE_FLAG_CUSTOM_MODE_ENABLED=1,
         MAV_FRAME_LOCAL_NED=1,
     )
@@ -232,6 +237,39 @@ def test_takeoff_timeout_fails_closed_and_setpoint_gated_before_completion():
     b2.send_setpoint(sp)
     after2 = len([s for s in conn.mav.sent if s[0] == "set_position_target_local_ned_send"])
     assert after2 == after + 1
+
+
+def test_force_disarm_param1_for_sitl_and_safe_default():
+    # SITL: force_disarm=True sends param1=1 (in-flight disarm allowed).
+    conn = FakeConnection()
+    b = _bridge()
+    b._force_disarm = True
+    b._conn = conn
+    b._connected = True
+    b._guided = True
+    b._armed = True
+    b._takeoff_pending = False
+    b._takeoff_complete = True
+    b._last_state_monotonic = time.monotonic()
+    b._request_disarm(timeout_s=0.1)
+    arm_cmds = [args for name, args in conn.mav.sent if name == "command_long_send" and args[2] == 400]
+    assert arm_cmds, "expected disarm command"
+    assert arm_cmds[-1][3] == 1
+
+    # Safe default: force_disarm=False sends param1=0 (land-only disarm).
+    conn2 = FakeConnection()
+    b2 = _bridge()
+    b2._conn = conn2
+    b2._connected = True
+    b2._guided = True
+    b2._armed = True
+    b2._takeoff_pending = False
+    b2._takeoff_complete = True
+    b2._last_state_monotonic = time.monotonic()
+    b2._request_disarm(timeout_s=0.1)
+    arm_cmds2 = [args for name, args in conn2.mav.sent if name == "command_long_send" and args[2] == 400]
+    assert arm_cmds2, "expected disarm command"
+    assert arm_cmds2[-1][3] == 0
 
 
 def test_recv_ack_or_status_preserves_statustext_order():
