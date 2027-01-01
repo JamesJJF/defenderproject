@@ -182,21 +182,46 @@ class SITLBridge:
         print("[SITL] Bridge ready — interceptor climbing to pad altitude")
         return True
 
+    def _request_disarm(self, timeout_s: float = 1.0) -> str | None:
+        """Return None only for an accepted disarm; otherwise return an error."""
+        try:
+            self._conn.mav.command_long_send(
+                self._conn.target_system,
+                self._conn.target_component,
+                mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+                0, 0, 0, 0, 0, 0, 0, 0,
+            )
+            deadline = time.monotonic() + timeout_s
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return "disarm acknowledgment timeout"
+                ack = self._conn.recv_match(
+                    type="COMMAND_ACK", blocking=True, timeout=remaining
+                )
+                if ack is None:
+                    return "disarm acknowledgment timeout"
+                if ack.command != mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM:
+                    continue
+                if ack.result != mavutil.mavlink.MAV_RESULT_ACCEPTED:
+                    return f"disarm rejected with MAV_RESULT {ack.result}"
+                return None
+        except Exception as exc:
+            return f"disarm failed: {exc}"
+
     def close(self):
-        """Disarm if needed, close the connection, and reset all public state."""
+        """Close the bridge without hiding a failed or unconfirmed disarm."""
         self._recv_running = False
         if self._recv_thread is not None:
             self._recv_thread.join(timeout=1.0)
-        if self._conn and self._armed:
-            try:
-                self._conn.mav.command_long_send(
-                    self._conn.target_system,
-                    self._conn.target_component,
-                    mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
-                    0, 0, 0, 0, 0, 0, 0, 0,
-                )
-            except Exception:
-                pass
+        disarm_error = self._last_receive_error if self._armed else None
+        if self._armed:
+            if self._conn:
+                disarm_error = self._request_disarm()
+            elif not disarm_error:
+                disarm_error = "disarm unconfirmed: no active connection"
+            if disarm_error:
+                print(f"[SITL] {disarm_error}")
         if self._conn:
             try:
                 self._conn.close()
@@ -205,10 +230,12 @@ class SITLBridge:
         self._conn = None
         self._connected = False
         self._guided = False
-        self._armed = False
+        # A missing, rejected, or failed acknowledgement is not confirmation.
+        # Conservatively retain armed=True rather than reporting a false safe state.
+        self._armed = disarm_error is not None
         self._recv_thread = None
         self._last_state_monotonic = None
-        self._last_receive_error = None
+        self._last_receive_error = disarm_error
         print("[SITL] Bridge closed")
 
     # ── Setpoint streaming ────────────────────────────────────────────────────
