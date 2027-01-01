@@ -301,7 +301,7 @@ class SITLBridge:
                 self._conn.target_system,
                 self._conn.target_component,
                 mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
-                1 if self._force_disarm else 0, 0, 0, 0, 0, 0, 0, 0,
+                0, 0, 21196 if self._force_disarm else 0, 0, 0, 0, 0, 0,
             )
             deadline = time.monotonic() + timeout_s
             while True:

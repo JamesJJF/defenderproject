@@ -239,8 +239,9 @@ def test_takeoff_timeout_fails_closed_and_setpoint_gated_before_completion():
     assert after2 == after + 1
 
 
-def test_force_disarm_param1_for_sitl_and_safe_default():
-    # SITL: force_disarm=True sends param1=1 (in-flight disarm allowed).
+def test_force_disarm_param2_for_sitl_and_safe_default():
+    # MAV_CMD_COMPONENT_ARM_DISARM: param1=0 requests disarm; param2=21196
+    # is the MAVLink force-disarm magic value for SITL/bench use only.
     conn = FakeConnection()
     b = _bridge()
     b._force_disarm = True
@@ -254,9 +255,12 @@ def test_force_disarm_param1_for_sitl_and_safe_default():
     b._request_disarm(timeout_s=0.1)
     arm_cmds = [args for name, args in conn.mav.sent if name == "command_long_send" and args[2] == 400]
     assert arm_cmds, "expected disarm command"
-    assert arm_cmds[-1][3] == 1
+    assert len(arm_cmds[-1]) == 11
+    assert arm_cmds[-1][3] == 0  # confirmation
+    assert arm_cmds[-1][4] == 0  # param1: disarm
+    assert arm_cmds[-1][5] == 21196  # param2: force-disarm magic
 
-    # Safe default: force_disarm=False sends param1=0 (land-only disarm).
+    # Safe default: force_disarm=False sends param1=0, param2=0 (land-only disarm).
     conn2 = FakeConnection()
     b2 = _bridge()
     b2._conn = conn2
@@ -269,7 +273,10 @@ def test_force_disarm_param1_for_sitl_and_safe_default():
     b2._request_disarm(timeout_s=0.1)
     arm_cmds2 = [args for name, args in conn2.mav.sent if name == "command_long_send" and args[2] == 400]
     assert arm_cmds2, "expected disarm command"
-    assert arm_cmds2[-1][3] == 0
+    assert len(arm_cmds2[-1]) == 11
+    assert arm_cmds2[-1][3] == 0  # confirmation
+    assert arm_cmds2[-1][4] == 0  # param1: disarm
+    assert arm_cmds2[-1][5] == 0  # param2: normal, land-only disarm
 
 
 def test_recv_ack_or_status_preserves_statustext_order():
