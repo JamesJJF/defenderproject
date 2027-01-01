@@ -26,7 +26,16 @@ def run_episode(
     observation_version="v1",
     procedural=False,
     fixed_scenario=None,
+    env_kwargs=None,
 ):
+    extra_env_kwargs = dict(env_kwargs or {})
+    fixed_keys = {
+        "pattern", "intruder_type", "domain_randomization", "residual_apn",
+        "observation_version", "procedural_scenarios", "curriculum_level", "fixed_scenario",
+    }
+    overlap = fixed_keys & set(extra_env_kwargs)
+    if overlap:
+        raise ValueError(f"env_kwargs cannot override fixed keys: {sorted(overlap)}")
     env = InterceptionEnv(
         pattern=pattern,
         intruder_type=intruder_type,
@@ -36,6 +45,7 @@ def run_episode(
         procedural_scenarios=procedural,
         curriculum_level=1.0,
         fixed_scenario=fixed_scenario,
+        **extra_env_kwargs,
     )
     observation, info = env.reset(seed=seed)
     total_reward = 0.0

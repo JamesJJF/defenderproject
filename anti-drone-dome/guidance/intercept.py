@@ -130,10 +130,24 @@ class PurePursuitGuidance:
         design_speed_mps: float = _V_INT,
         adaptive: bool = True,
         terminal_law: str = "pd",
+        own_acc_gain: float = 0.0,
+        terminal_closing_gain: float = 0.65,
+        terminal_min_closing: float = 0.35,
+        terminal_max_closing: float = 28.0,
     ):
         self._N_prime = float(N_prime)
         self._design_speed_mps = float(design_speed_mps)
         self._adaptive = bool(adaptive)
+        self._own_acc_gain = float(own_acc_gain)
+        self._terminal_closing_gain = float(terminal_closing_gain)
+        self._terminal_min_closing = float(terminal_min_closing)
+        self._terminal_max_closing = float(terminal_max_closing)
+        if not (0.0 < self._terminal_min_closing <= self._terminal_max_closing):
+            raise ValueError("terminal closing bounds require 0 < min_closing <= max_closing")
+        if self._terminal_closing_gain <= 0.0:
+            raise ValueError("terminal_closing_gain must be positive")
+        if not (0.0 <= self._own_acc_gain <= 2.0):
+            raise ValueError("own_acc_gain must be in [0, 2]")
         if terminal_law not in ("zem", "pd", "auto"):
             raise ValueError("terminal_law must be 'zem', 'pd', or 'auto'")
         # Measured over the full 800-episode campaign, the two laws trade -
@@ -468,7 +482,7 @@ class PurePursuitGuidance:
         target_track: dict,
     ) -> GuidanceSetpoint:
         """Adaptive APN with confidence gating and dynamic terminal behavior."""
-        if not target_track.get("detected"):
+        if not target_track.get("detected") and not target_track.get("coasting", False):
             self.last_diagnostics["mode"] = "WAITING"
             return GuidanceSetpoint()
 
@@ -589,9 +603,9 @@ class PurePursuitGuidance:
             )
         else:
             desired_closing = float(clamp(
-                contact_error * 0.65,
-                0.35,
-                28.0,
+                contact_error * self._terminal_closing_gain,
+                self._terminal_min_closing,
+                self._terminal_max_closing,
             ))
             desired_relative_velocity = -r_hat * desired_closing
             terminal_kp = 1.35 + 2.65 * terminal_progress
@@ -612,6 +626,20 @@ class PurePursuitGuidance:
         a_cmd_enu = _cap_accel(
             (1.0 - blend) * a_apn + blend * a_terminal
         )
+        if self._own_acc_gain > 0.0:
+            # Inner-loop compensation for actuator first-order lag and mass/battery
+            # gain variation, using own velocity-derived acceleration only.
+            i_acc = np.asarray(
+                interceptor_state.get("acceleration", (0.0, 0.0, 0.0)),
+                dtype=float,
+            )
+            a_cmd_enu = a_cmd_enu + self._own_acc_gain * (a_cmd_enu - i_acc)
+            box = np.asarray((90.0, 90.0, 60.0), dtype=float)
+            ratios = np.abs(a_cmd_enu) / box
+            max_ratio = float(np.max(ratios))
+            if max_ratio > 1.0:
+                a_cmd_enu = a_cmd_enu / max_ratio
+            a_cmd_enu = _cap_accel(a_cmd_enu)
 
         self.last_diagnostics = {
             "mode": (

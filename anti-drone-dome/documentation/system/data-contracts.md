@@ -143,3 +143,24 @@ not be interpreted as an approved operating site.
 Completed mission manifests include SHA-256 hashes and byte sizes for telemetry,
 events, and attached artifacts. Raw camera arrays are excluded from JSONL;
 video belongs in a separately encoded artifact.
+
+## Mission navigation, corroboration, and HITL interfaces added for HITL preparation
+
+The following versioned schemas are emitted by the mission-adaptive navigation,
+corroboration, timing, and HITL readiness modules. None of them relax human-on-the-loop
+commit or allow promotion of `design-placeholder` parameters to `measured` without
+physical measurements:
+
+- `aegis.corroboration-record.v1` — authenticated per-sensor evidence record (`EvidenceRecord`); HMAC-SHA-256 `auth_tag` over **domain-separated canonical binary bytes** (`b"AEGIS.CORROBORATION.RECORD.v1\x00"` + fixed 364-byte little-endian `struct` header + canonical sorted/deduplicated upstream ID tail; raw 32-byte HMAC trailer on wire via `to_wire`/`from_wire`, bounded to ≤1,436 bytes single-MTU frames with verify-before-parse). Fields: `independence_group`, `upstream_sources` lineage (≤16 non-empty IDs, ≤64 UTF-8 bytes each), strict integer `(session_epoch uint32, sequence uint64)` anti-replay fields with lexicographic per-source monotonicity (epoch rollback rejected), and `evidence_status`. Earlier JSON-canonical HMAC tags are not interchangeable with canonical binary tags; records must be signed with the matching `EvidenceRecord.sign` implementation.
+- `aegis.corrob-hotpath-benchmark.v1` — before/after host CPU and retained-memory benchmark of the bounded corroboration hot path (with explicit desktop-Python scope labels and heterogeneous vs homogeneous covariance regimes).
+- `aegis.corroborated-estimate.v1` — covariance-intersection fused estimate from corroborated independent groups; never promotes `evidence.status` above its constituents.
+- `aegis.corroboration-config.v1` — quorum, freshness, transport-delay, NIS gate, and authentication policy for `sensors/corroboration.py`, plus bounded resource limits `max_upstream_sources` (1–16, default 16), `max_id_bytes` (8–64, default 64), and `max_tracked_sources` (default 4096). `CorroborationGate` enforces non-poisoning `conflicting_evidence` rejection (accepted group representatives and sequence anti-replay state unchanged; `insufficient_groups` still caches first group quorum-warming state), rejects non-finite `now_s`, bounds LRU source-table eviction to never evict active sources silently, and exposes per-reason drop counters via `gate.stats`.
+- `aegis.integrity-gate.v1` — RAIM-style global chi-square NIS integrity gate result with latch/recovery state and horizontal/vertical protection levels (`sensors/integrity.py`).
+- `aegis.time-sync.v1` — GNSS-LiDAR clock offset/skew discipline state (`LOCKED`/`HOLDOVER`/`UNLOCKED`) and point-cloud deskewing metadata (`sensors/time_sync.py`).
+- `aegis.sensor-calibration.v1` — accelerometer scale/misalignment/bias, gyro bias/Allan deviation, LiDAR clock-offset, and pinhole camera calibration outputs (`sensors/calibration_suite.py`); `automatic_profile_mutation` is always `false`.
+- `aegis.mission-config.v1` / `aegis.mission-tuning.v1` — feature-driven mission/threat/prior configuration and bounded tuning knobs (`navigation/mission_config.py`); selection never branches on `scenario_id`.
+- `aegis.mission-timing-profile.v1` — proposed laboratory timing/skew/round-trip thresholds for the eight catalog scenarios (`threshold_status: proposed_lab_thresholds_not_flight_certified`).
+- `aegis.mavlink-probe.v1` — non-arming or SITL-gated PX4 MAVLink probe output (`scripts/run_hitl_probe.py`); serial mode fails closed with `serial_backend_unavailable` when pyserial is absent.
+- `aegis.link-loopback-bench.v1` — software UDP loopback plus finite-buffer token-bucket serialization benchmark with explicit non-physical scope labels (`scripts/run_link_loopback_bench.py`).
+- `aegis.hitl-interconnect.v1` — BLUE Rev 3 / GNSS / Livox LiDAR HITL wiring, time-sync mode priority, and corroboration dissemination specification (`validation/hitl_interconnect.py`).
+- `aegis.hitl-readiness.v1` — fail-closed readiness assessment (`sitl_ready`, `hitl_bench_props_off_ready`, `flight_ready`, per-scenario `blocking_reasons` in catalog report order). `hardware_actuation_authorized` is always `false`, and simulation/SITL/loopback provenance can never satisfy physical calibration, time-sync, or link-RTT gates (`validation/hitl_readiness.py`).
