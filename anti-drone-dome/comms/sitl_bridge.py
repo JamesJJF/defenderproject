@@ -74,6 +74,15 @@ def _build_type_mask(sp) -> int:
     return mask
 
 
+class SITLBridgeUnavailableError(RuntimeError):
+    """Raised when SITL is requested but the ArduPilot bridge cannot be established.
+
+    Stage B must never silently substitute the placeholder PyBullet FC for a
+    requested ArduPilot SITL run: that would make SITL intercept results look
+    like they were measured on ArduPilot when they were not.
+    """
+
+
 # ── Bridge class ─────────────────────────────────────────────────────────────
 class SITLBridge:
     """
@@ -84,12 +93,27 @@ class SITLBridge:
     via a lock, so the caller's 240 Hz physics loop never blocks on socket I/O.
     """
 
-    HEARTBEAT_TIMEOUT = 30.0   # s — abort if no heartbeat within this
+    HEARTBEAT_TIMEOUT = 90.0   # s — bounded wait for heartbeat on loaded CI/bench hosts
     ARM_TIMEOUT       = 10.0   # s
     MODE_TIMEOUT      =  5.0   # s
     STATE_TIMEOUT_S   =  1.0   # s — maximum LOCAL_POSITION_NED age for control
+    PREARM_POSITION_TIMEOUT_S = 90.0  # s — bounded wait for EKF position after DO_SET_HOME
+    ARM_RETRY_TIMEOUT_S = 90.0        # s — bounded total arm-retry window (95 retries seen in SITL)
+    ARM_RETRY_INTERVAL_S = 0.5        # s — settle delay between arm attempts
+    MAX_ARM_ATTEMPTS = 200            # hard cap, independent of interval
+    TAKEOFF_TIMEOUT_S = 45.0          # s — bounded wait for takeoff completion before setpoints
 
-    def __init__(self, addr: str = "127.0.0.1", port: int = 14560):
+    def __init__(
+        self,
+        addr: str = "127.0.0.1",
+        port: int = 14560,
+        *,
+        prearm_position_timeout_s: float = PREARM_POSITION_TIMEOUT_S,
+        arm_retry_timeout_s: float = ARM_RETRY_TIMEOUT_S,
+        arm_retry_interval_s: float = ARM_RETRY_INTERVAL_S,
+        max_arm_attempts: int = MAX_ARM_ATTEMPTS,
+        takeoff_timeout_s: float = TAKEOFF_TIMEOUT_S,
+    ):
         self._addr = addr
         self._port = port
         self._conn = None
@@ -105,6 +129,67 @@ class SITLBridge:
         self._recv_thread  = None
         self._last_state_monotonic = None
         self._last_receive_error = None
+
+        # Stage-B hardening knobs (bounded; overridable in unit tests).
+        self._prearm_position_timeout_s = float(prearm_position_timeout_s)
+        self._arm_retry_timeout_s = float(arm_retry_timeout_s)
+        self._arm_retry_interval_s = float(arm_retry_interval_s)
+        self._max_arm_attempts = int(max_arm_attempts)
+        self._takeoff_timeout_s = float(takeoff_timeout_s)
+
+        self._takeoff_complete = False
+        self._takeoff_pending = False
+        self._last_error: str | None = None
+        self.arm_attempt_count = 0
+        self.status_messages: list[str] = []
+
+    @property
+    def last_error(self) -> str | None:
+        """Descriptive failure reason recorded by the last failed lifecycle step."""
+        return self._last_error
+
+    @property
+    def takeoff_complete(self) -> bool:
+        """True only once pad altitude was reached before setpoint streaming begins."""
+        return self._takeoff_complete
+
+    def _record_statustext(self, msg) -> None:
+        """Preserve (and log) every STATUSTEXT instead of silently discarding it."""
+        text = getattr(msg, "text", "")
+        if isinstance(text, bytes):
+            text = text.decode("utf-8", errors="replace")
+        text = str(text).strip("\x00").strip()
+        if not text:
+            return
+        self.status_messages.append(text)
+        if len(self.status_messages) > 200:
+            self.status_messages = self.status_messages[-200:]
+        print(f"[SITL][STATUSTEXT] {text}")
+
+    def _recv_ack_or_status(self, ack_command: int, deadline_s: float):
+        """Receive until a matching COMMAND_ACK or deadline; preserve STATUSTEXT always.
+
+        Returns the MAV_RESULT integer of the matching COMMAND_ACK, or None on timeout.
+        Uses untyped recv_match so STATUSTEXT is never dropped while waiting.
+        """
+        while True:
+            remaining = deadline_s - time.time()
+            if remaining <= 0.0:
+                return None
+            try:
+                msg = self._conn.recv_match(blocking=True, timeout=min(1.0, remaining))
+            except Exception as exc:
+                self._last_receive_error = str(exc)
+                print(f"[SITL] ack receive error: {exc}")
+                return None
+            if msg is None:
+                continue
+            mtype = msg.get_type()
+            if mtype == "STATUSTEXT":
+                self._record_statustext(msg)
+                continue
+            if mtype == "COMMAND_ACK" and msg.command == ack_command:
+                return int(msg.result)
 
     # ── Lifecycle ─────────────────────────────────────────────────────────────
     def connect(self) -> bool:
@@ -151,15 +236,26 @@ class SITLBridge:
         )
         print(f"[SITL] Home set  ({config.HOME_LAT}, {config.HOME_LON})")
 
-        # ── GUIDED mode ──────────────────────────────────────────────────────
-        if not self._set_guided():
-            print("[SITL] Failed to enter GUIDED mode")
+        # ── Pre-arm: wait for EKF position estimate after home reset ─────────
+        # DO_SET_HOME resets the EKF home/origin; ArduPilot refuses to arm until
+        # EKF has a position estimate again (PreArm: Need Position Estimate).
+        # LOCAL_POSITION_NED is only emitted once EKF has position, so waiting for
+        # it here is the correct readiness signal instead of arming immediately.
+        if not self._wait_for_position_ready(self._prearm_position_timeout_s):
+            print(f"[SITL] {self._last_error}")
             self.close()
             return False
 
-        # ── Arm ──────────────────────────────────────────────────────────────
+        # ── GUIDED mode ──────────────────────────────────────────────────────
+        if not self._set_guided():
+            self._last_error = "failed to enter GUIDED mode"
+            print(f"[SITL] {self._last_error}")
+            self.close()
+            return False
+
+        # ── Arm with bounded retries and STATUSTEXT preserved ────────────────
         if not self._arm():
-            print("[SITL] Failed to arm")
+            print(f"[SITL] Failed to arm: {self._last_error}")
             self.close()
             return False
 
@@ -170,6 +266,7 @@ class SITLBridge:
             0, 0, 0, 0, 0, 0, 0,
             float(config.PAD_ALTITUDE_M),
         )
+        self._takeoff_pending = True
         print(f"[SITL] Takeoff commanded  target={config.PAD_ALTITUDE_M} m")
 
         # ── Start background recv thread ─────────────────────────────────────
@@ -179,7 +276,15 @@ class SITLBridge:
             target=self._recv_loop, daemon=True, name="sitl-recv")
         self._recv_thread.start()
 
-        print("[SITL] Bridge ready — interceptor climbing to pad altitude")
+        # ── Gate on takeoff completion BEFORE returning control to the caller.
+        # Sending SET_POSITION_TARGET_LOCAL_NED before takeoff completes cancels
+        # takeoff on ArduPilot, which was a real Stage-B failure mechanism.
+        if not self._wait_takeoff_complete(self._takeoff_timeout_s):
+            print(f"[SITL] {self._last_error}")
+            self.close()
+            return False
+
+        print("[SITL] Bridge ready — takeoff complete, interceptor under SITL control")
         return True
 
     def _request_disarm(self, timeout_s: float = 1.0) -> str | None:
@@ -247,7 +352,11 @@ class SITLBridge:
         so they pass through to the MAVLink message fields without conversion.
         None fields get their IGNORE bits set in type_mask.
         """
-        if self._conn is None or not self._guided or not self.is_fresh():
+        # Never stream position setpoints while takeoff is still pending (ArduPilot
+        # cancels NAV_TAKEOFF on early SET_POSITION_TARGET_LOCAL_NED).
+        # _takeoff_pending is only set when connect() issued a real takeoff, so
+        # directly-constructed bridges used by existing tests/callers keep working.
+        if self._conn is None or not self._guided or self._takeoff_pending or not self.is_fresh():
             return
 
         mask  = _build_type_mask(sp)
@@ -304,6 +413,9 @@ class SITLBridge:
             "state_age_s": age_s,
             "fresh": self.is_fresh(),
             "state_timeout_s": self.STATE_TIMEOUT_S,
+            "takeoff_complete": self._takeoff_complete,
+            "takeoff_pending": self._takeoff_pending,
+            "last_error": self._last_error,
             "last_receive_error": self._last_receive_error,
         }
 
@@ -326,25 +438,79 @@ class SITLBridge:
                 return True
         return False
 
-    def _arm(self) -> bool:
-        self._conn.mav.command_long_send(
-            self._conn.target_system,
-            self._conn.target_component,
-            mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
-            0, 1, 0, 0, 0, 0, 0, 0,
+    def _wait_for_position_ready(self, timeout_s: float) -> bool:
+        """Wait (bounded) for EKF position estimate after DO_SET_HOME before arming."""
+        deadline = time.time() + float(timeout_s)
+        print("[SITL] Waiting for EKF position estimate after home reset …")
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0.0:
+                self._last_error = (
+                    f"pre-arm EKF position estimate timeout after {float(timeout_s):.1f}s "
+                    f"(last STATUSTEXT: {self.status_messages[-1] if self.status_messages else 'none'})"
+                )
+                return False
+            try:
+                msg = self._conn.recv_match(blocking=True, timeout=min(1.0, remaining))
+            except Exception as exc:
+                self._last_error = f"position readiness receive error: {exc}"
+                return False
+            if msg is None:
+                continue
+            if msg.get_type() == "STATUSTEXT":
+                self._record_statustext(msg)
+                continue
+            if msg.get_type() == "LOCAL_POSITION_NED":
+                print("[SITL] EKF position estimate available")
+                return True
+
+    def _wait_takeoff_complete(self, timeout_s: float) -> bool:
+        """Block until takeoff reaches pad altitude (bounded), before setpoint streaming."""
+        deadline = time.monotonic() + float(timeout_s)
+        while time.monotonic() < deadline:
+            if self.is_fresh() and self.is_at_pad_altitude():
+                self._takeoff_complete = True
+                self._takeoff_pending = False
+                print(f"[SITL] Takeoff complete at pad altitude ({config.PAD_ALTITUDE_M} m)")
+                return True
+            time.sleep(0.05)
+        self._last_error = (
+            f"takeoff completion timeout after {float(timeout_s):.1f}s "
+            f"(last STATUSTEXT: {self.status_messages[-1] if self.status_messages else 'none'})"
         )
-        deadline = time.time() + self.ARM_TIMEOUT
-        while time.time() < deadline:
-            msg = self._conn.recv_match(type="COMMAND_ACK", blocking=True, timeout=1.0)
-            if msg and msg.command == mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM:
-                ok = (msg.result == mavutil.mavlink.MAV_RESULT_ACCEPTED)
-                if ok:
-                    self._armed = True
-                    print("[SITL] Armed")
-                else:
-                    print(f"[SITL] Arm rejected (MAV_RESULT={msg.result})")
-                return ok
-        print("[SITL] Arm timed out")
+        self._takeoff_complete = False
+        self._takeoff_pending = False
+        return False
+
+    def _arm(self) -> bool:
+        """Arm with bounded retries; preserve STATUSTEXT and surface the last rejection reason."""
+        deadline = time.time() + self._arm_retry_timeout_s
+        attempt = 0
+        while attempt < self._max_arm_attempts and time.time() < deadline:
+            attempt += 1
+            self.arm_attempt_count = attempt
+            self._conn.mav.command_long_send(
+                self._conn.target_system,
+                self._conn.target_component,
+                mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+                0, 1, 0, 0, 0, 0, 0, 0,
+            )
+            result = self._recv_ack_or_status(
+                mavutil.mavlink.MAV_CMD_COMPONENT_ARM_DISARM,
+                min(deadline, time.time() + 2.0),
+            )
+            if result == mavutil.mavlink.MAV_RESULT_ACCEPTED:
+                self._armed = True
+                print(f"[SITL] Armed after {attempt} attempt(s)")
+                return True
+            if attempt % 10 == 0:
+                last = self.status_messages[-1] if self.status_messages else "no STATUSTEXT"
+                print(f"[SITL] Arm attempt {attempt} rejected (MAV_RESULT={result}); last text: {last}")
+            time.sleep(self._arm_retry_interval_s)
+        self._last_error = (
+            f"arm rejected after {attempt} attempt(s) "
+            f"(last STATUSTEXT: {self.status_messages[-1] if self.status_messages else 'none'})"
+        )
         return False
 
     def _recv_loop(self):

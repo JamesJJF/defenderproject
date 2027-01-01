@@ -1,0 +1,56 @@
+# ArduCopter SITL interceptor profile (SIMULATION ONLY — ArduCopter SITL over MAVLink GUIDED).
+#
+# Matches anti-drone-dome/hardware_profiles/ardupilot_sitl.json:
+#   vehicle.max_speed_mps  = 70.0   -> WP_SPD = 7000 cm/s
+#   vehicle.max_accel_mps2 = 166.77 -> WP_ACC = 16677 cm/s^2 (legacy waypoint accel param)
+#   vehicle.mass_kg        = 1.5    -> SITL default quad-X frame mass model (not a direct key)
+#
+# Pre-arm checks and arming sequence stay ENABLED (ARMING_CHECK left at default 1):
+# the companion SITLBridge hardening (pre-arm EKF-position wait, bounded arm retry
+# with STATUSTEXT preserved, takeoff-before-setpoint gating, hard-fail on connect
+# failure) is what makes this work fairly — no safety bypass.
+#
+# SITL is launched with --speedup 1 on the command line (1:1 real time).
+# Only parameters verified to exist on this ArduPilot build (commit 15962ad9) are used.
+AHRS_EKF_TYPE  3
+
+# Waypoint navigation speed/acceleration (interceptor-class, not stock quad).
+WP_SPD         7000    # waypoint speed = 70.0 m/s
+WP_SPD_UP      2500    # climb speed = 25.0 m/s
+WP_SPD_DN      2500    # descent speed = 25.0 m/s
+WP_ACC         16677   # waypoint acceleration = 166.77 m/s^2
+
+# Attitude envelope: interceptor lateral acceleration needs high lean angle and
+# fast body rates so GUIDED accel commands are not tilt/rate saturated.
+ANGLE_MAX      8000    # max lean angle = 80.0 deg
+ATC_ANG_RLL_P  8.0     # roll attitude P gain (rad/s)
+ATC_ANG_PIT_P  8.0     # pitch attitude P gain (rad/s)
+ATC_ANG_YAW_P  4.0     # yaw attitude P gain
+ATC_RATE_Y_MAX 200     # yaw rate cap = 200 deg/s
+ATC_INPUT_TC   0.1     # attitude input time constant 0.1 s
+ATC_RATE_FF_ENAB 1     # enable attitude rate feed-forward
+
+# Position/velocity/accel controller for high-speed intercept.
+PSC_VELZ_P     1.5     # Z-axis velocity P gain (softened for large Z commands)
+PSC_ACCZ_P     0.6     # Z-axis acceleration P gain
+PSC_ACCZ_I     1.2     # Z-axis acceleration I gain
+PSC_ACCZ_D     0.01    # Z-axis acceleration D gain
+PSC_ACCZ_IMAX  800     # Z-axis integrator clamp (prevents altitude windup)
+
+# Motor/thrust model (TWR ~2.9 on the SITL quad-X frame).
+MOT_THST_HOVER 0.35    # hover throttle 0.35
+MOT_SPIN_MAX   0.95    # max motor spin
+MOT_SPIN_MIN   0.08    # min motor spin (MOT_SPIN_ARM below must be <= this value)
+MOT_SPIN_ARM   0.06    # arm spin 0.06 (< MOT_SPIN_MIN 0.08; stock 0.10 violated this gate)
+MOT_THST_EXPO  0.4     # thrust expo for fine low-throttle control
+MOT_YAW_HEADROOM 200   # yaw headroom preserved at high throttle
+
+# Bench repeatability: sensor noise/wind comes from the repo PyBullet mission
+# world (paired seeds there), not from a second independent SITL noise source.
+SIM_WIND_SPD   0.0     # SITL internal wind OFF (PyBullet mission world owns wind)
+SIM_GPS_NOISE  0.0     # GPS noise OFF for paired-seed determinism
+
+# Offline loopback bench only (never use these on a real aircraft or field SITL).
+FS_GCS_ENABLE  0       # no GCS failsafe in offline loopback bench
+FS_THR_ENABLE  0       # no throttle failsafe in offline loopback bench
+GUID_OPTIONS   0       # GUIDED position/velocity/accel setpoints (no obstacle avoidance)

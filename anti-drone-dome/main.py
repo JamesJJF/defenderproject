@@ -96,7 +96,8 @@ from sensors.radar  import MultiTargetRadar, RadarNode
 from sensors.camera import RenderedCameraSensor
 from sensors.fusion import TrackFusion
 from comms.datalink    import DataLink
-from comms.sitl_bridge import SITLBridge
+from comms.sitl_bridge import SITLBridge, SITLBridgeUnavailableError
+from sim.geospatial import pad_ned_from_start
 from guidance.intercept import PurePursuitGuidance
 from guidance.setpoint  import GuidanceSetpoint, enu_to_ned
 from config             import (PAD_ALTITUDE_M, PAD_GROUND_Z_M, TAKEOFF_TOL_M,
@@ -419,6 +420,23 @@ def _pad_start_enu(pad_key: str) -> tuple:
     return (0.0, -(_DOME_RADIUS + float(offset)), PAD_GROUND_Z_M)
 
 
+def _connect_sitl_for_mission():
+    """Establish the ArduPilot SITL bridge or hard-fail.
+
+    Returns the connected bridge on success. Raises SITLBridgeUnavailableError
+    on any connection failure — never silently substitutes the placeholder FC,
+    because that would make ArduPilot SITL results look like they were measured
+    on ArduPilot when they were not.
+    """
+    bridge = SITLBridge(addr=_SITL_ADDR, port=_SITL_PORT)
+    if not bridge.connect():
+        reason = bridge.last_error or "unknown SITL connection failure"
+        raise SITLBridgeUnavailableError(
+            f"SITL bridge connection failed (no placeholder FC substitution): {reason}"
+        )
+    return bridge
+
+
 def _run_one_mission(
     state_q:       mp.Queue,
     ctrl_q:        mp.Queue,
@@ -440,8 +458,10 @@ def _run_one_mission(
     environment = get_environment_for_pattern(pattern_key)
     int_start  = _pad_start_enu(pad_key)
     # Pad position in LOCAL_NED for the placeholder FC's takeoff/loiter
-    # setpoint. ENU (0, 0, PAD_ALTITUDE_M)  →  NED (0, 0, -PAD_ALTITUDE_M).
-    pad_position_ned = (0.0, 0.0, -PAD_ALTITUDE_M)
+    # setpoint, computed from the ACTUAL pad start ENU xy (previously hardcoded
+    # to the dome origin (0,0), which sent every non-origin pad's placeholder FC
+    # to the dome centre instead of its pad). NED z = -PAD_ALTITUDE_M.
+    pad_position_ned = pad_ned_from_start(int_start, PAD_ALTITUDE_M)
     i_start    = pattern["start"]
     target_rcs = itype["rcs"]
 
@@ -701,12 +721,9 @@ def _run_one_mission(
     # ── Stage B: SITL bridge (optional) ──────────────────────────────
     sitl_bridge = None
     if USE_SITL:
-        sitl_bridge = SITLBridge(addr=_SITL_ADDR, port=_SITL_PORT)
-        if not sitl_bridge.connect():
-            print("[SITL] Connection failed — falling back to Python placeholder FC")
-            sitl_bridge = None
-        else:
-            print("[SITL] Active — interceptor under ArduPilot SITL control")
+        # Hard-fail if ArduPilot is unavailable — never substitute placeholder FC.
+        sitl_bridge = _connect_sitl_for_mission()
+        print("[SITL] Active — interceptor under ArduPilot SITL control")
     dome        = DomeKillZone(center=_DOME_CENTER, radius=_DOME_RADIUS)
 
     # ── State variables ───────────────────────────────────────────────
