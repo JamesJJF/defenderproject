@@ -66,6 +66,71 @@ def test_datalink_initialization_send_and_malformed_data():
     assert all(item[1] for item in results), results
 
 
+class _FakeMessage:
+    lat = 430000000
+    lon = -790000000
+    alt = 7000
+    vx = 100
+    vy = -50
+    vz = 20
+
+
+class _FakeReceiveConnection:
+    def __init__(self):
+        self.fail = False
+        self.message = _FakeMessage()
+
+    def recv_match(self, **_kwargs):
+        if self.fail:
+            raise OSError("injected receive failure")
+        return self.message
+
+
+def _receiver(conn):
+    link = DataLink.__new__(DataLink)
+    link._conn = conn
+    link._last_track = None
+    link._last_receive_error = None
+    link._last_receive_error_log = 0.0
+    return link
+
+
+def test_receive_failure_marks_previous_track_as_coasted_and_recovers():
+    conn = _FakeReceiveConnection()
+    link = _receiver(conn)
+    fresh = link.receive_track()
+    assert fresh["coasted"] is False
+    assert fresh["stale"] is False
+    assert fresh["receive_error"] is None
+
+    conn.fail = True
+    coasted = link.receive_track()
+    assert coasted is not fresh
+    assert coasted["timestamp"] == fresh["timestamp"]
+    assert coasted["coasted"] is True
+    assert coasted["stale"] is True
+    assert "injected receive failure" in coasted["receive_error"]
+
+    conn.fail = False
+    recovered = link.receive_track()
+    assert recovered["coasted"] is False
+    assert recovered["stale"] is False
+    assert recovered["receive_error"] is None
+
+
+def test_receive_failure_without_track_returns_none_and_rate_limits_log(capsys):
+    conn = _FakeReceiveConnection()
+    conn.fail = True
+    link = _receiver(conn)
+
+    assert link.receive_track() is None
+    assert link.receive_track() is None
+
+    output = capsys.readouterr().out
+    assert output.count("receive_track failed") == 1
+    assert "no track available" in output
+
+
 def _print_results(results):
     print("\n=== test_datalink.py ===")
     for item in results:
