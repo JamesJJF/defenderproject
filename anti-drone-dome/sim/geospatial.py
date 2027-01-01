@@ -5,6 +5,24 @@ import math
 import os
 
 
+def pad_ned_from_start(pad_start_enu, pad_altitude_m):
+    """Convert the actual pad start ENU into a LOCAL_NED pad setpoint (x, y, -altitude).
+
+    The pad start comes from ``main._pad_start_enu(pad_key)`` in world-ENU.
+    Its ENU x/y (east, north) are the pad's real horizontal coordinates, and NED z
+    is ``-pad_altitude_m`` because NED altitude is negative above ground.
+
+    This intentionally does NOT return the dome origin (0, 0): previously the pad
+    setpoint was hardcoded to the origin regardless of pad selection, which sent
+    the placeholder flight controller to the dome centre instead of the actual pad.
+    """
+    return (
+        float(pad_start_enu[0]),
+        float(pad_start_enu[1]),
+        -float(pad_altitude_m),
+    )
+
+
 def _osm_number(value):
     if value in (None, ""):
         return 0.0

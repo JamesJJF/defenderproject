@@ -134,7 +134,25 @@ class PurePursuitGuidance:
         terminal_closing_gain: float = 0.65,
         terminal_min_closing: float = 0.35,
         terminal_max_closing: float = 28.0,
+        lead_cap_s: float = 4.0,
+        acc_lead_cap_s: float = 0.8,
+        lead_acc_gain: float = 0.5,
+        lead_vel_gain: float | None = None,
     ):
+        # Bounded-horizon lead pursuit knobs (opt-in terminal_law="lead_pursuit").
+        # lead_cap_s caps the velocity lead horizon so noisy target-velocity
+        # estimates are not extrapolated over the full t_go (which multiplied
+        # velocity-estimate error by 15-30 s and wandered the intercept point).
+        self._lead_cap_s = float(lead_cap_s)
+        self._acc_lead_cap_s = float(acc_lead_cap_s)
+        self._lead_acc_gain = float(lead_acc_gain)
+        self._lead_vel_gain = lead_vel_gain
+        if not (self._lead_cap_s > 0.0 and self._acc_lead_cap_s > 0.0):
+            raise ValueError("lead_cap_s and acc_lead_cap_s must be positive")
+        if self._lead_acc_gain < 0.0:
+            raise ValueError("lead_acc_gain must be non-negative")
+        if lead_vel_gain is not None and lead_vel_gain <= 0.0:
+            raise ValueError("lead_vel_gain must be positive when provided")
         self._N_prime = float(N_prime)
         self._design_speed_mps = float(design_speed_mps)
         self._adaptive = bool(adaptive)
@@ -148,8 +166,8 @@ class PurePursuitGuidance:
             raise ValueError("terminal_closing_gain must be positive")
         if not (0.0 <= self._own_acc_gain <= 2.0):
             raise ValueError("own_acc_gain must be in [0, 2]")
-        if terminal_law not in ("zem", "pd", "auto"):
-            raise ValueError("terminal_law must be 'zem', 'pd', or 'auto'")
+        if terminal_law not in ("zem", "pd", "auto", "lead_pursuit"):
+            raise ValueError("terminal_law must be 'zem', 'pd', 'auto', or 'lead_pursuit'")
         # Measured over the full 800-episode campaign, the two laws trade -
         # neither dominates, so the incumbent stays the default:
         #
@@ -601,6 +619,47 @@ class PurePursuitGuidance:
             a_terminal = _cap_accel(
                 terminal_a_est + _ZEM_GAIN * zem_vec / (t_go * t_go)
             )
+        elif active_law == "lead_pursuit":
+            # Bounded-horizon predicted-intercept pursuit: t_go solved from the
+            # quadratic ||r + v_t*t_go|| = command_speed*t_go, then capped by
+            # lead_cap_s (and acc_lead_cap_s for the acceleration term).
+            a_q = float(dot3(t_vel, t_vel)) - command_speed ** 2
+            b_q = 2.0 * float(dot3(r_vec, t_vel))
+            c_q = rng * rng
+            t_go = rng / max(command_speed, 1e-3)
+            disc = b_q * b_q - 4.0 * a_q * c_q
+            if disc >= 0.0 and abs(a_q) > 1e-6:
+                roots = [(-b_q + math.sqrt(disc)) / (2.0 * a_q), (-b_q - math.sqrt(disc)) / (2.0 * a_q)]
+                pos_roots = [rt for rt in roots if rt > 0.05]
+                if pos_roots:
+                    t_go = min(pos_roots)
+            t_go = min(max(t_go, 0.05), 30.0)
+            t_lead_v = min(t_go, self._lead_cap_s)
+            lead_acc = min(min(t_go, self._acc_lead_cap_s), t_lead_v)
+            p_intercept = t_pos + t_vel * t_lead_v + self._lead_acc_gain * terminal_a_est * (lead_acc ** 2)
+            d_vec = p_intercept - i_pos
+            d_norm = float(norm3(d_vec))
+            # Cap terminal closing speed with the existing PD terminal closing
+            # clamp so lead_pursuit slows near contact instead of overshooting
+            # through the target at full design speed (which caused pass-through
+            # misses at ~1-2 m instead of contact).
+            desired_closing = float(clamp(
+                contact_error * self._terminal_closing_gain,
+                self._terminal_min_closing,
+                self._terminal_max_closing,
+            ))
+            v_des = d_vec * (min(command_speed, desired_closing) / max(d_norm, 1e-6))
+            lon_gain = self._lead_vel_gain if self._lead_vel_gain is not None else _K_LON
+            a_terminal = _cap_accel(terminal_a_est + lon_gain * (v_des - i_vel))
+            # Reuse ZEM diagnostics for time-to-go evidence and update the APN
+            # setpoint velocity to point at the bounded-horizon intercept point.
+            lead_point = p_intercept
+            lead_hat = d_vec / max(d_norm, 1e-6)
+            lead_vector = d_vec
+            lead_range = d_norm
+            lead_angle = math.degrees(math.acos(float(clamp(
+                dot3(r_hat, lead_hat), -1.0, 1.0,
+            ))))
         else:
             desired_closing = float(clamp(
                 contact_error * self._terminal_closing_gain,
@@ -669,6 +728,14 @@ class PurePursuitGuidance:
         if t_go is not None:
             self.last_diagnostics["terminal_time_to_go_s"] = t_go
             self.last_diagnostics["zero_effort_miss_m"] = zem_magnitude
+        if active_law == "lead_pursuit":
+            self.last_diagnostics["terminal_time_to_go_s"] = t_go
+            self.last_diagnostics["terminal_lead_cap_s"] = self._lead_cap_s
+            self.last_diagnostics["terminal_acc_lead_cap_s"] = self._acc_lead_cap_s
+            self.last_diagnostics["terminal_lead_acc_gain"] = self._lead_acc_gain
+            self.last_diagnostics["terminal_lead_vel_gain"] = (
+                self._lead_vel_gain if self._lead_vel_gain is not None else _K_LON
+            )
 
         if blend >= 1.0:
             return GuidanceSetpoint(
