@@ -71,6 +71,7 @@ class AdaptiveInterceptController:
             N_prime=float(g["n_prime"]),
             adaptive=True,
             terminal_law=str(g["terminal_law"]),
+            lead_cap_s=float(g.get("lead_cap_s", 4.0)),
             own_acc_gain=float(g["own_acc_gain"]),
             terminal_closing_gain=float(g["terminal_closing_gain"]),
             terminal_min_closing=float(g["terminal_min_closing"]),

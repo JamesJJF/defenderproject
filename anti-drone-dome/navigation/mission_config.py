@@ -77,6 +77,8 @@ class MissionTuning:
     terminal_max_closing: float = 28.0
     coast_confidence: float = 0.35
     max_coast_s: float = 2.0
+    terminal_law: str = "pd"             # opt-in "lead_pursuit"; incumbent PD remains default
+    lead_cap_s: float = 4.0              # bounded velocity lead horizon (seconds)
     schema: str = MISSION_TUNING_SCHEMA
 
 
@@ -171,9 +173,14 @@ def build_mission_config(ctx: MissionContext, tuning: MissionTuning | None = Non
     # Physical prior features (never scenario labels).
     evasion_norm = _clamp(ctx.evasion_capability_mps / 16.0, 0.0, 1.5)
 
+    if t.terminal_law not in ("pd", "lead_pursuit"):
+        raise ValueError("terminal_law must be 'pd' or 'lead_pursuit'")
+    if not math.isfinite(t.lead_cap_s) or not (0.05 <= t.lead_cap_s <= 12.0):
+        raise ValueError("lead_cap_s must be finite and in [0.05, 12.0] seconds")
+
     process_noise = _clamp(
         t.base_process_noise * (1.0 + t.agility_noise_scale * evasion_norm),
-        500.0, 6000.0,
+        200.0, 6000.0,
     )
     beta = _clamp(t.base_beta + t.beta_agility_gain * evasion_norm, 2.0, 7.0)
     n_prime = _clamp(
@@ -197,7 +204,8 @@ def build_mission_config(ctx: MissionContext, tuning: MissionTuning | None = Non
     interceptor = {
         "n_prime": n_prime,
         "own_acc_gain": own_acc,
-        "terminal_law": "pd",
+        "terminal_law": t.terminal_law,
+        "lead_cap_s": t.lead_cap_s,
         "terminal_closing_gain": t.terminal_closing_gain,
         "terminal_min_closing": vc_min,
         "terminal_max_closing": vc_max,
