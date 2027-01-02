@@ -101,6 +101,35 @@ def test_adaptive_intercept_env_kwargs_and_bounds():
     assert "scenario_id" not in src
 
 
+def test_opt_in_lead_cap_and_process_noise_are_bounded_and_default_safe():
+    default_cfg = context_from_fixed_scenario(_scenario(), MissionTuning())
+    assert default_cfg.interceptor["terminal_law"] == "pd"
+    assert default_cfg.interceptor["lead_cap_s"] == 4.0
+    default_ctrl = AdaptiveInterceptController(default_cfg)
+    assert default_ctrl.guidance._terminal_law == "pd"
+    assert default_ctrl.guidance._lead_cap_s == 4.0
+
+    tuned = context_from_fixed_scenario(_scenario(), MissionTuning(
+        base_process_noise=200.0,
+        base_beta=3.0,
+        terminal_law="lead_pursuit",
+        lead_cap_s=12.0,
+    ))
+    assert tuned.estimator["process_noise"] == 200.0
+    assert tuned.estimator["beta"] == 3.0
+    assert tuned.interceptor["terminal_law"] == "lead_pursuit"
+    assert tuned.interceptor["lead_cap_s"] == 12.0
+    tuned_ctrl = AdaptiveInterceptController(tuned)
+    assert tuned_ctrl.guidance._terminal_law == "lead_pursuit"
+    assert tuned_ctrl.guidance._lead_cap_s == 12.0
+
+    with pytest.raises(ValueError, match="terminal_law"):
+        build_mission_config(_ctx(), MissionTuning(terminal_law="auto"))
+    for bad_cap in (0.0, float("nan"), 12.1):
+        with pytest.raises(ValueError, match="lead_cap_s"):
+            build_mission_config(_ctx(), MissionTuning(lead_cap_s=bad_cap))
+
+
 def test_inertial_filter_propagation_and_updates():
     f = InertialNavFilter([0.0, 0.0, 50.0], [0.0, 0.0, 0.0], accel_noise_std=0.05)
     f.P = np.array([np.diag([4.0, 4.0, 0.25])] * 3)
